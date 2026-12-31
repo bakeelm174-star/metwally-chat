@@ -220,6 +220,42 @@ public sealed class ChatHub(InMemoryStore store) : Hub
             await Clients.Client(targetId).SendAsync("RelayFrame", me.Id, base64Jpeg);
     }
 
+    // ---- Group call (general room, relayed through the server) ----------
+
+    public async Task StartGroupCall(string callType)
+    {
+        var me = RequireUser();
+        callType = callType == "video" ? "video" : "audio";
+        await Clients.Others.SendAsync("GroupCallStarted", me.Id, me.Name, callType);
+    }
+
+    public async Task JoinGroupCall(string callType)
+    {
+        var me = RequireUser();
+        callType = callType == "video" ? "video" : "audio";
+        await Clients.Others.SendAsync("GroupCallJoined", me.Id, me.Name, callType);
+    }
+
+    public async Task LeaveGroupCall()
+    {
+        var me = RequireUser();
+        await Clients.Others.SendAsync("GroupCallLeft", me.Id, me.Name);
+    }
+
+    public async Task RelayAudioAll(string base64Pcm)
+    {
+        var me = RequireUser();
+        if (base64Pcm is { Length: > 0 and <= 65536 })
+            await Clients.Others.SendAsync("RelayAudio", me.Id, base64Pcm);
+    }
+
+    public async Task RelayFrameAll(string base64Jpeg)
+    {
+        var me = RequireUser();
+        if (base64Jpeg is { Length: > 0 and <= 262144 })
+            await Clients.Others.SendAsync("RelayFrame", me.Id, base64Jpeg);
+    }
+
     // ---- Helpers --------------------------------------------------------
 
     private UserPresence RequireUser() =>
