@@ -209,7 +209,7 @@ async function join() {
       setTimeout(() => toast("⚠️ يوجد مستخدم آخر بنفس اسمك الآن"), 2800);
     }
     showSplash();
-    playWelcome();
+    greetByName(me.name);
     $("messageInput").focus();
   } catch (err) {
     console.error(err);
@@ -883,19 +883,36 @@ $("logoutBtn").addEventListener("click", async () => {
 // ---- Welcome splash, voice greeting & About -----------------------------
 const welcomeAudio = new Audio("audio/welcome.mp3?v=2");
 welcomeAudio.preload = "auto";
-let welcomePending = false;
+// Full recorded greeting: only from the About section.
 function playWelcome() {
-  if (localStorage.getItem("metwally-welcome-sound") === "off") return;
-  welcomePending = true;
   welcomeAudio.currentTime = 0;
-  welcomeAudio.play()
-    .then(() => { welcomePending = false; $("welcomePlayBtn").classList.add("hidden"); })
-    .catch(() => $("welcomePlayBtn").classList.remove("hidden")); // autoplay blocked: offer a tap
+  welcomeAudio.play().catch(() => {});
+}
+// Simple personal greeting on entry, spoken with the device voice.
+let greetPending = false;
+function greetByName(name) {
+  if (localStorage.getItem("metwally-welcome-sound") === "off") return;
+  greetPending = true;
+  const speak = () => {
+    try {
+      const utter = new SpeechSynthesisUtterance(`أهلاً بك يا ${name} في يمن تشات`);
+      utter.lang = "ar-SA";
+      utter.rate = 0.95;
+      const arabic = speechSynthesis.getVoices().find((v) => v.lang.startsWith("ar"));
+      if (arabic) utter.voice = arabic;
+      utter.onend = () => { greetPending = false; $("welcomePlayBtn").classList.add("hidden"); };
+      speechSynthesis.cancel();
+      speechSynthesis.speak(utter);
+      // If the device has no Arabic voice, still show the greeting button.
+      setTimeout(() => { if (greetPending && !speechSynthesis.speaking) $("welcomePlayBtn").classList.remove("hidden"); }, 600);
+    } catch { $("welcomePlayBtn").classList.remove("hidden"); }
+  };
+  speak();
 }
 document.addEventListener("pointerdown", () => {
-  if (welcomePending && welcomeAudio.paused) playWelcome();
+  if (greetPending && me && !speechSynthesis.speaking) greetByName(me.name);
 });
-$("welcomePlayBtn").addEventListener("click", playWelcome);
+$("welcomePlayBtn").addEventListener("click", () => { if (me) greetByName(me.name); });
 $("playWelcomeBtn").addEventListener("click", () => {
   localStorage.setItem("metwally-welcome-sound", "on");
   $("welcomeSoundToggle").checked = true;
