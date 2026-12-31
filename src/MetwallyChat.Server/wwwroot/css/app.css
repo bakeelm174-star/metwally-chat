@@ -310,3 +310,21 @@ body.dark .record-bar { background: #3a1620; }
 [dir="ltr"] #unmuteBtn { transform:translateX(50%); }
 
 #relayVideo { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+
+/* v16: group call + lightbox */
+.group-grid { position:absolute; inset:90px 12px 120px; display:grid; gap:10px;
+  grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); align-content:center; }
+.group-tile { position:relative; background:#16223a; border-radius:16px; overflow:hidden;
+  aspect-ratio:3/4; display:flex; align-items:center; justify-content:center; }
+.group-tile img { width:100%; height:100%; object-fit:cover; }
+.group-tile .tile-name { position:absolute; bottom:8px; inset-inline-start:10px; color:#fff;
+  background:rgba(0,0,0,.45); padding:.15rem .6rem; border-radius:999px; font-size:.85rem; }
+.group-banner { position:fixed; top:14px; left:50%; transform:translateX(-50%); z-index:96;
+  background:var(--panel); color:var(--text); border:1px solid var(--border);
+  border-radius:16px; padding:.7rem 1rem; display:flex; gap:.7rem; align-items:center;
+  box-shadow:0 16px 40px rgba(0,0,0,.28); animation:msgIn .3s ease both; max-width:94vw; }
+.lightbox { position:fixed; inset:0; z-index:110; background:rgba(5,10,22,.94);
+  display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1rem; padding:1rem; }
+.lightbox img { max-width:96vw; max-height:78dvh; border-radius:14px; object-fit:contain; }
+#lightboxClose { position:absolute; top:16px; inset-inline-end:16px; }
+.msg img { cursor:zoom-in; }
