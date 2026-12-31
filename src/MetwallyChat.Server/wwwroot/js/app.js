@@ -457,10 +457,18 @@ async function createPeerConnection(peerId) {
     }
   };
   call.pc.ontrack = (e) => {
-    $("remoteVideo").srcObject = e.streams[0];
+    const remote = $("remoteVideo");
+    if (e.streams && e.streams[0]) {
+      remote.srcObject = e.streams[0];
+    } else {
+      if (!remote.srcObject) remote.srcObject = new MediaStream();
+      remote.srcObject.addTrack(e.track);
+    }
+    remote.play().catch(() => {});
     if (call.kind === "video") $("callAvatarWrap").classList.add("hidden");
   };
   call.pc.onconnectionstatechange = () => {
+    if (call.pc.connectionState === "connected") $("callStatus").textContent = tr().inCall;
     if (["failed", "disconnected", "closed"].includes(call.pc.connectionState) && call.peerId) {
       // Give ICE a moment to recover on "disconnected" before giving up.
       if (call.pc.connectionState !== "disconnected") endCall(false);
