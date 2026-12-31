@@ -71,6 +71,8 @@ const unread = new Map();      // conversation id -> count
 let typingTimer = null, typingSent = false;
 let replyTo = null;            // { senderName, text }
 let userFilter = "";
+const readIds = new Set();
+const pins = new Map(); // conversation id -> pinned text (this device only)
 
 // ---- Language -----------------------------------------------------------
 function applyLanguage() {
@@ -187,7 +189,7 @@ async function join() {
       await startConnection(signalR.HttpTransportType.LongPolling, 30000);
     }
     me = await connection.invoke("Register", myName);
-    localStorage.setItem("metwally-name", myName);
+    if (!new URLSearchParams(location.search).get("demo")) localStorage.setItem("metwally-name", myName);
     const savedStatus = localStorage.getItem("metwally-status");
     if (savedStatus && savedStatus !== "online") {
       $("statusSelect").value = savedStatus;
@@ -203,6 +205,9 @@ async function join() {
     $("myAvatar").style.background = avatarColor(me.name);
     setConnState("online", tr().connected);
     renderUsers(); renderChatHead(); renderMessages();
+    if (users.some((u) => u.id !== me.id && u.name === me.name)) {
+      setTimeout(() => toast("⚠️ يوجد مستخدم آخر بنفس اسمك الآن"), 2800);
+    }
     showSplash();
     playWelcome();
     $("messageInput").focus();
@@ -229,6 +234,10 @@ function wireHubEvents() {
   });
   connection.on("ReceiveMessage", (msg) => {
     messages.push(msg);
+    if (msg.recipientId !== GENERAL && msg.senderId !== me.id &&
+        conversationOf(msg) === selectedId && !document.hidden) {
+      connection.invoke("MarkRead", msg.id, msg.senderId).catch(() => {});
+    }
     const conv = conversationOf(msg);
     if (conv !== selectedId && msg.senderId !== me.id) {
       unread.set(conv, (unread.get(conv) || 0) + 1);
@@ -238,7 +247,7 @@ function wireHubEvents() {
       beep();
       if (document.hidden && "Notification" in window && Notification.permission === "granted") {
         new Notification(`يمن تشات — ${msg.senderName}`, {
-          body: msg.kind === "text" ? msg.text : msg.kind, icon: "icons/icon-192.png",
+          body: localStorage.getItem("metwally-hide-preview") === "1" ? "رسالة جديدة" : (msg.kind === "text" ? msg.text : msg.kind), icon: "icons/icon-192.png",
         });
       }
     }
@@ -252,6 +261,16 @@ function wireHubEvents() {
       clearTimeout(wireHubEvents._typingClear);
       wireHubEvents._typingClear = setTimeout(() => { $("typingText").textContent = ""; }, 3000);
     }
+  });
+
+  connection.on("MessageRead", (messageId) => { readIds.add(messageId); renderMessages(); });
+  connection.on("MessageEdited", (messageId, senderId, newText) => {
+    const m = messages.find((x) => x.id === messageId && x.senderId === senderId);
+    if (m) { m.text = newText; m.edited = true; renderMessages(); }
+  });
+  connection.on("MessageDeleted", (messageId, senderId) => {
+    const m = messages.find((x) => x.id === messageId && x.senderId === senderId);
+    if (m) { m.deleted = true; m.text = "🚫 تم حذف هذه الرسالة"; renderMessages(); }
   });
 
   // WebRTC signalling
@@ -275,7 +294,7 @@ function wireHubEvents() {
   connection.onreconnected(async () => {
     // A reconnect is a brand-new temporary identity on the server.
     me = await connection.invoke("Register", myName);
-    localStorage.setItem("metwally-name", myName);
+    if (!new URLSearchParams(location.search).get("demo")) localStorage.setItem("metwally-name", myName);
     const savedStatus = localStorage.getItem("metwally-status");
     if (savedStatus && savedStatus !== "online") {
       $("statusSelect").value = savedStatus;
@@ -346,7 +365,19 @@ function selectConversation(id) {
   $("messageInput").value = localStorage.getItem("metwally-draft-" + id) || "";
   $("typingText").textContent = "";
   closeSidebar();
-  renderUsers(); renderChatHead(); renderMessages();
+  renderUsers(); renderChatHead(); renderMessages(); renderPin();
+  if (connection && id !== GENERAL) {
+    for (const m of messages) {
+      if (m.senderId === id && m.recipientId === me.id) {
+        connection.invoke("MarkRead", m.id, m.senderId).catch(() => {});
+      }
+    }
+  }
+}
+function renderPin() {
+  const pin = pins.get(selectedId);
+  $("pinBar").classList.toggle("hidden", !pin);
+  if (pin) $("pinText").textContent = pin;
 }
 function renderChatHead() {
   if (!me) return;
@@ -395,7 +426,10 @@ function messageElement(msg) {
     return el;
   }
   const el = document.createElement("div");
-  el.className = "msg" + (msg.senderId === me.id ? " mine" : "");
+  const isSticker = msg.kind === "text" && [...msg.text.trim()].length <= 2 &&
+    /\p{Extended_Pictographic}/u.test(msg.text.trim());
+  el.className = "msg" + (msg.senderId === me.id ? " mine" : "") +
+    (isSticker ? " sticker" : "") + (msg.deleted ? " deleted" : "");
 
   const sender = document.createElement("span");
   sender.className = "sender";
@@ -425,7 +459,28 @@ function messageElement(msg) {
     copyBtn.addEventListener("click", async () => {
       try { await navigator.clipboard.writeText(msg.text); toast(tr().copied); } catch { /* ignore */ }
     });
-    actions.append(replyBtn, copyBtn);
+    const pinBtn = document.createElement("button");
+    pinBtn.textContent = "📌"; pinBtn.title = "Pin";
+    pinBtn.addEventListener("click", () => { pins.set(selectedId, msg.text); renderPin(); });
+    actions.append(replyBtn, copyBtn, pinBtn);
+    if (msg.senderId === me.id && !msg.deleted) {
+      const editBtn = document.createElement("button");
+      editBtn.textContent = "✏️"; editBtn.title = "Edit";
+      editBtn.addEventListener("click", async () => {
+        const edited = prompt("تعديل الرسالة", msg.text);
+        if (edited && edited.trim() && edited.trim() !== msg.text) {
+          await connection.invoke("EditMessage", msg.id, msg.recipientId, edited.trim()).catch(() => {});
+        }
+      });
+      const delBtn = document.createElement("button");
+      delBtn.textContent = "🗑️"; delBtn.title = "Delete";
+      delBtn.addEventListener("click", async () => {
+        if (confirm("حذف هذه الرسالة عند الجميع؟")) {
+          await connection.invoke("DeleteMessage", msg.id, msg.recipientId).catch(() => {});
+        }
+      });
+      actions.append(editBtn, delBtn);
+    }
     el.appendChild(actions);
   } else if (msg.kind === "image") {
     const img = document.createElement("img");
@@ -445,7 +500,14 @@ function messageElement(msg) {
 
   const time = document.createElement("time");
   time.textContent = new Date(msg.sentAt).toLocaleTimeString(lang === "ar" ? "ar-EG" : "en-GB",
-    { hour: "2-digit", minute: "2-digit" });
+    { hour: "2-digit", minute: "2-digit" }) + (msg.edited ? " · معدّلة" : "");
+  if (msg.senderId === me.id && msg.recipientId !== GENERAL) {
+    const ticks = document.createElement("span");
+    const read = readIds.has(msg.id);
+    ticks.className = "ticks" + (read ? " read" : "");
+    ticks.textContent = read ? "✓✓" : "✓";
+    time.appendChild(ticks);
+  }
   el.appendChild(time);
   return el;
 }
@@ -501,7 +563,9 @@ async function sendFile(blob, kind, forcedName) {
 
 // ---- Voice notes --------------------------------------------------------
 let recorder = null, recordedChunks = [], recordStartedAt = 0, recordTimer = null;
-$("recordBtn").addEventListener("click", async () => {
+$("recordBtn").addEventListener("pointerdown", async (e) => {
+  e.preventDefault();
+  $("recordBtn").classList.add("recording");
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     recordedChunks = [];
@@ -516,7 +580,14 @@ $("recordBtn").addEventListener("click", async () => {
       $("recordTime").textContent =
         String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
     }, 250);
-  } catch (err) { console.error(err); toast(tr().micDenied); }
+  } catch (err) { console.error(err); toast(tr().micDenied); $("recordBtn").classList.remove("recording"); }
+});
+$("recordBtn").addEventListener("pointerup", () => {
+  $("recordBtn").classList.remove("recording");
+  if (recorder) stopRecording(true);
+});
+$("recordBtn").addEventListener("pointerleave", () => {
+  $("recordBtn").classList.remove("recording");
 });
 function stopRecording(send) {
   clearInterval(recordTimer);
@@ -560,6 +631,21 @@ $("muteBtn").addEventListener("click", () => {
   const track = call.localStream?.getAudioTracks()[0];
   if (track) { track.enabled = !track.enabled; $("muteBtn").classList.toggle("off", !track.enabled); }
 });
+$("switchCameraBtn").addEventListener("click", async () => {
+  if (!call.localStream || call.kind !== "video") return;
+  call.facingMode = call.facingMode === "environment" ? "user" : "environment";
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: call.facingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
+    });
+    const newTrack = stream.getVideoTracks()[0];
+    const sender = call.pc?.getSenders().find((x) => x.track?.kind === "video");
+    if (sender) await sender.replaceTrack(newTrack);
+    call.localStream.getVideoTracks().forEach((t) => { t.stop(); call.localStream.removeTrack(t); });
+    call.localStream.addTrack(newTrack);
+    $("localVideo").srcObject = call.localStream;
+  } catch (err) { console.error(err); toast(tr().micDenied); }
+});
 $("cameraBtn").addEventListener("click", () => {
   const track = call.localStream?.getVideoTracks()[0];
   if (track) { track.enabled = !track.enabled; $("cameraBtn").classList.toggle("off", !track.enabled); }
@@ -593,6 +679,15 @@ async function createPeerConnection(peerId) {
         $("callStatus").textContent = `${tr().inCall} · ${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
       }, 500);
     }
+    if (call.pc.connectionState === "failed" && call.peerId && !call.restarted) {
+      call.restarted = true;
+      $("callStatus").textContent = tr().reconnecting;
+      try { call.pc.restartIce(); } catch { /* older browser */ }
+      setTimeout(() => {
+        if (call.pc && call.pc.connectionState === "failed") endCall(false);
+      }, 12000);
+      return;
+    }
     if (["failed", "disconnected", "closed"].includes(call.pc.connectionState) && call.peerId) {
       // Give ICE a moment to recover on "disconnected" before giving up.
       if (call.pc.connectionState !== "disconnected") endCall(false);
@@ -607,8 +702,12 @@ async function flushPendingIce() {
   call.pendingIce = [];
 }
 async function getLocalMedia(kind) {
-  call.localStream = await navigator.mediaDevices.getUserMedia(
-    { audio: true, video: kind === "video" });
+  call.localStream = await navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: true, noiseSuppression: true },
+    video: kind === "video"
+      ? { facingMode: call.facingMode || "user", width: { ideal: 1280 }, height: { ideal: 720 } }
+      : false,
+  });
   $("localVideo").srcObject = call.localStream;
   $("localVideo").classList.toggle("hidden", kind !== "video");
   $("cameraBtn").classList.toggle("hidden", kind !== "video");
@@ -626,7 +725,7 @@ async function startCall(kind) {
   if (selectedId === GENERAL) { toast(tr().pickUserFirst); return; }
   const peer = userById(selectedId);
   if (!peer) { toast(tr().peerOffline); return; }
-  call.peerId = peer.id; call.peerName = peer.name; call.kind = kind;
+  call.peerId = peer.id; call.peerName = peer.name; call.kind = kind; call.restarted = false;
   try {
     await getLocalMedia(kind);
     showCallScreen(peer.name, kind, tr().calling(peer.name));
@@ -659,7 +758,7 @@ async function acceptCall() {
   const incoming = call.incoming;
   $("incomingModal").classList.add("hidden");
   if (!incoming) return;
-  call.peerId = incoming.fromId; call.peerName = incoming.fromName; call.kind = incoming.kind;
+  call.peerId = incoming.fromId; call.peerName = incoming.fromName; call.kind = incoming.kind; call.restarted = false;
   call.incoming = null;
   try {
     await getLocalMedia(incoming.kind);
@@ -729,6 +828,16 @@ $("userSearch").addEventListener("input", (e) => {
   renderUsers();
 });
 
+const STICKERS = ["🇾🇪","☕","🗡️","🌴","🏺","🐪","🌙","⭐","🕌","🍯"];
+for (const sticker of STICKERS) {
+  const b = document.createElement("button");
+  b.type = "button"; b.textContent = sticker; b.title = "ملصق";
+  b.addEventListener("click", async () => {
+    $("emojiBar").classList.add("hidden");
+    try { await connection.invoke("SendText", selectedId, sticker); sendPop(); } catch { toast(tr().sendFailed); }
+  });
+  $("emojiBar").appendChild(b);
+}
 const EMOJIS = ["😀","😂","😍","😎","🤔","😢","😡","👍","👎","👏","🙏","❤️","🔥","🎉","✅","❌","⭐","💯","🚀","☕","🌹","😴","🤝","👋"];
 for (const emoji of EMOJIS) {
   const b = document.createElement("button");
@@ -741,6 +850,7 @@ for (const emoji of EMOJIS) {
   $("emojiBar").appendChild(b);
 }
 $("emojiBtn").addEventListener("click", () => $("emojiBar").classList.toggle("hidden"));
+$("unpinBtn").addEventListener("click", () => { pins.delete(selectedId); renderPin(); });
 $("cancelReplyBtn").addEventListener("click", () => {
   replyTo = null; $("replyBar").classList.add("hidden");
 });
@@ -773,13 +883,18 @@ $("logoutBtn").addEventListener("click", async () => {
 // ---- Welcome splash, voice greeting & About -----------------------------
 const welcomeAudio = new Audio("audio/welcome.mp3?v=2");
 welcomeAudio.preload = "auto";
+let welcomePending = false;
 function playWelcome() {
   if (localStorage.getItem("metwally-welcome-sound") === "off") return;
+  welcomePending = true;
   welcomeAudio.currentTime = 0;
   welcomeAudio.play()
-    .then(() => $("welcomePlayBtn").classList.add("hidden"))
+    .then(() => { welcomePending = false; $("welcomePlayBtn").classList.add("hidden"); })
     .catch(() => $("welcomePlayBtn").classList.remove("hidden")); // autoplay blocked: offer a tap
 }
+document.addEventListener("pointerdown", () => {
+  if (welcomePending && welcomeAudio.paused) playWelcome();
+});
 $("welcomePlayBtn").addEventListener("click", playWelcome);
 $("playWelcomeBtn").addEventListener("click", () => {
   localStorage.setItem("metwally-welcome-sound", "on");
@@ -799,11 +914,15 @@ function showSplash() {
     piece.style.animationDelay = Math.random() * 0.5 + "s";
     confetti.appendChild(piece);
   }
+  const cities = ["صنعاء", "عدن", "حضرموت", "تعز", "الحديدة", "إب", "مأرب", "سقطرى"];
+  const city = cities[Math.floor(Math.random() * cities.length)];
+  splash.querySelector("small").textContent = `متولي Ai • بكيل الهمداني • تحية من ${city}`;
   splash.classList.remove("hidden", "fade-out");
   setTimeout(() => splash.classList.add("fade-out"), 2100);
   setTimeout(() => splash.classList.add("hidden"), 2700);
 }
 $("aboutBtn").addEventListener("click", () => $("aboutModal").classList.remove("hidden"));
+$("aboutBtnTop").addEventListener("click", () => $("aboutModal").classList.remove("hidden"));
 $("closeAboutBtn").addEventListener("click", () => $("aboutModal").classList.add("hidden"));
 $("aboutModal").addEventListener("click", (e) => {
   if (e.target === $("aboutModal")) $("aboutModal").classList.add("hidden");
@@ -814,10 +933,39 @@ $("welcomeSoundToggle").addEventListener("change", (e) => {
   if (!e.target.checked) { welcomeAudio.pause(); $("welcomePlayBtn").classList.add("hidden"); }
 });
 
+$("hidePreviewToggle").checked = localStorage.getItem("metwally-hide-preview") === "1";
+$("hidePreviewToggle").addEventListener("change", (e) =>
+  localStorage.setItem("metwally-hide-preview", e.target.checked ? "1" : "0"));
+$("demoBtn").addEventListener("click", () => {
+  window.open(location.pathname + "?demo=" + encodeURIComponent("ضيف العرض"), "_blank");
+  toast("🎬 افتح النافذة الجديدة وجرّب المحادثة والمكالمة بين النافذتين");
+});
+$("lockBtn").addEventListener("click", () => {
+  const pin = prompt("اكتب رقماً سرياً من 4 أرقام على الأقل (اتركه فارغاً لإلغاء القفل)");
+  if (pin === null) return;
+  if (!pin.trim()) { localStorage.removeItem("metwally-pin"); toast("تم إلغاء القفل"); return; }
+  if (pin.trim().length < 4) { toast("الرقم السري قصير"); return; }
+  localStorage.setItem("metwally-pin", pin.trim());
+  sessionStorage.setItem("metwally-unlocked", "1");
+  toast("🔒 تم تفعيل القفل");
+});
+$("unlockBtn").addEventListener("click", () => {
+  if ($("pinInput").value === localStorage.getItem("metwally-pin")) {
+    sessionStorage.setItem("metwally-unlocked", "1");
+    $("lockScreen").classList.add("hidden");
+  } else $("pinError").textContent = "الرقم السري غير صحيح";
+});
+if (localStorage.getItem("metwally-pin") && sessionStorage.getItem("metwally-unlocked") !== "1") {
+  $("lockScreen").classList.remove("hidden");
+}
+
 applyLanguage();
+const demoName = new URLSearchParams(location.search).get("demo");
 const savedName = localStorage.getItem("metwally-name") || sessionStorage.getItem("metwally-name") || "";
-$("nameInput").value = savedName;
-if (savedName.trim().length >= 2) {
+$("nameInput").value = demoName || savedName;
+if (demoName && demoName.trim().length >= 2) {
+  join();
+} else if (savedName.trim().length >= 2) {
   // Saved session: sign back in automatically with the same name.
   $("loginError").textContent = tr().autoJoining(savedName.trim());
   join().then(() => {
