@@ -107,14 +107,26 @@ function appendLinkified(parent, text) {
     } else if (part) parent.appendChild(document.createTextNode(part));
   }
 }
-function beep() {
-  try {
-    const ctx = beep._ctx || (beep._ctx = new (window.AudioContext || window.webkitAudioContext)());
-    const o = ctx.createOscillator(), g = ctx.createGain();
-    o.frequency.value = 880; g.gain.value = 0.06;
-    o.connect(g); g.connect(ctx.destination); o.start(); o.stop(ctx.currentTime + 0.15);
-  } catch { /* audio not allowed yet */ }
+function tone(freq, start, dur, vol = 0.07) {
+  const ctx = tone._ctx || (tone._ctx = new (window.AudioContext || window.webkitAudioContext)());
+  if (ctx.state === "suspended") ctx.resume().catch(() => {});
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = "sine"; o.frequency.value = freq;
+  g.gain.setValueAtTime(vol, ctx.currentTime + start);
+  g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + start + dur);
+  o.connect(g); g.connect(ctx.destination);
+  o.start(ctx.currentTime + start); o.stop(ctx.currentTime + start + dur + 0.05);
 }
+// Yemen Chat signature sounds
+function beep() { try { tone(784, 0, 0.16); tone(1175, 0.13, 0.24); } catch { /* not allowed yet */ } }
+function sendPop() { try { tone(523, 0, 0.09, 0.05); tone(880, 0.07, 0.12, 0.05); } catch { /* ignore */ } }
+let ringTimer = null;
+function startRing() {
+  stopRing();
+  const ring = () => { try { tone(659, 0, 0.35, 0.08); tone(659, 0.45, 0.35, 0.08); } catch { /* ignore */ } };
+  ring(); ringTimer = setInterval(ring, 1800);
+}
+function stopRing() { clearInterval(ringTimer); ringTimer = null; }
 function userById(id) { return users.find((u) => u.id === id); }
 function conversationOf(msg) {
   if (msg.recipientId === GENERAL) return GENERAL;
@@ -191,6 +203,8 @@ async function join() {
     $("myAvatar").style.background = avatarColor(me.name);
     setConnState("online", tr().connected);
     renderUsers(); renderChatHead(); renderMessages();
+    showSplash();
+    playWelcome();
     $("messageInput").focus();
   } catch (err) {
     console.error(err);
@@ -443,6 +457,7 @@ async function sendText() {
   const text = replyTo ? `> ${replyTo.senderName}: ${replyTo.text}\n${raw}` : raw;
   try {
     await connection.invoke("SendText", selectedId, text);
+    sendPop();
     input.value = ""; input.style.height = "auto";
     localStorage.removeItem("metwally-draft-" + selectedId);
     replyTo = null; $("replyBar").classList.add("hidden");
@@ -536,6 +551,7 @@ $("videoCallBtn").addEventListener("click", () => startCall("video"));
 $("hangupBtn").addEventListener("click", () => endCall(true));
 $("acceptBtn").addEventListener("click", acceptCall);
 $("rejectBtn").addEventListener("click", async () => {
+  stopRing();
   $("incomingModal").classList.add("hidden");
   if (call.incoming) await connection.invoke("RejectCall", call.incoming.fromId, "rejected").catch(() => {});
   call.incoming = null;
@@ -631,6 +647,7 @@ function onIncomingCall(fromId, fromName, kind, offerSdp) {
     return;
   }
   call.incoming = { fromId, fromName, kind, offerSdp };
+  startRing();
   $("callerAvatar").textContent = initials(fromName);
   $("callerName").textContent = fromName;
   $("incomingKind").textContent = kind === "video" ? tr().incomingVideo : tr().incomingAudio;
@@ -638,6 +655,7 @@ function onIncomingCall(fromId, fromName, kind, offerSdp) {
 }
 
 async function acceptCall() {
+  stopRing();
   const incoming = call.incoming;
   $("incomingModal").classList.add("hidden");
   if (!incoming) return;
@@ -660,6 +678,7 @@ async function acceptCall() {
 }
 
 function endCall(notifyPeer) {
+  stopRing();
   clearInterval(call.timer);
   if (notifyPeer && call.peerId && connection) {
     connection.invoke("EndCall", call.peerId).catch(() => {});
@@ -749,6 +768,50 @@ $("logoutBtn").addEventListener("click", async () => {
   $("appScreen").classList.add("hidden");
   $("loginScreen").classList.remove("hidden");
   $("nameInput").value = ""; $("nameInput").focus();
+});
+
+// ---- Welcome splash, voice greeting & About -----------------------------
+const welcomeAudio = new Audio("audio/welcome.mp3");
+welcomeAudio.preload = "auto";
+function playWelcome() {
+  if (localStorage.getItem("metwally-welcome-sound") === "off") return;
+  welcomeAudio.currentTime = 0;
+  welcomeAudio.play()
+    .then(() => $("welcomePlayBtn").classList.add("hidden"))
+    .catch(() => $("welcomePlayBtn").classList.remove("hidden")); // autoplay blocked: offer a tap
+}
+$("welcomePlayBtn").addEventListener("click", playWelcome);
+$("playWelcomeBtn").addEventListener("click", () => {
+  localStorage.setItem("metwally-welcome-sound", "on");
+  $("welcomeSoundToggle").checked = true;
+  playWelcome();
+});
+function showSplash() {
+  const splash = $("splash");
+  const confetti = $("confetti");
+  confetti.innerHTML = "";
+  const colors = ["#ffffff", "#ffd54f", "#2e7d32", "#1a1a1a", "#ff8a65"];
+  for (let i = 0; i < 42; i++) {
+    const piece = document.createElement("i");
+    piece.style.insetInlineStart = Math.random() * 100 + "%";
+    piece.style.background = colors[i % colors.length];
+    piece.style.animationDuration = 1.6 + Math.random() * 1.6 + "s";
+    piece.style.animationDelay = Math.random() * 0.5 + "s";
+    confetti.appendChild(piece);
+  }
+  splash.classList.remove("hidden", "fade-out");
+  setTimeout(() => splash.classList.add("fade-out"), 2100);
+  setTimeout(() => splash.classList.add("hidden"), 2700);
+}
+$("aboutBtn").addEventListener("click", () => $("aboutModal").classList.remove("hidden"));
+$("closeAboutBtn").addEventListener("click", () => $("aboutModal").classList.add("hidden"));
+$("aboutModal").addEventListener("click", (e) => {
+  if (e.target === $("aboutModal")) $("aboutModal").classList.add("hidden");
+});
+$("welcomeSoundToggle").checked = localStorage.getItem("metwally-welcome-sound") !== "off";
+$("welcomeSoundToggle").addEventListener("change", (e) => {
+  localStorage.setItem("metwally-welcome-sound", e.target.checked ? "on" : "off");
+  if (!e.target.checked) { welcomeAudio.pause(); $("welcomePlayBtn").classList.add("hidden"); }
 });
 
 applyLanguage();
