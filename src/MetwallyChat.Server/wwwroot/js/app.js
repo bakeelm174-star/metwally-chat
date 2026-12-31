@@ -1242,6 +1242,13 @@ clearBtn.addEventListener("click", () => {
   }
 });
 document.querySelector(".about-card .modal-actions").appendChild(clearBtn);
+$("shareBtn").addEventListener("click", async () => {
+  const shareData = { title: "يمن تشات", text: "من اليمن إلى العالم، تواصل بلا حدود — ادخل يمن تشات:", url: location.origin };
+  try {
+    if (navigator.share) await navigator.share(shareData);
+    else { await navigator.clipboard.writeText(location.origin); toast("تم نسخ الرابط 📋"); }
+  } catch { /* user cancelled */ }
+});
 $("demoBtn").addEventListener("click", () => {
   window.open(location.pathname + "?demo=" + encodeURIComponent("ضيف العرض"), "_blank");
   toast("🎬 افتح النافذة الجديدة وجرّب المحادثة والمكالمة بين النافذتين");
