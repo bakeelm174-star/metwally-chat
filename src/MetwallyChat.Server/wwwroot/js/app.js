@@ -317,16 +317,48 @@ function wireHubEvents() {
       call.pendingIce.push(candidate);
     }
   });
-  connection.on("RelayAudio", (_fromId, base64) => {
+  connection.on("RelayAudio", (fromId, base64) => {
+    if (groupCall.active) {
+      const sender = userById(fromId);
+      groupTile(fromId, sender?.name || "");
+      playRelayAudio(base64);
+      return;
+    }
     if (!relay.active) startRelayMode();
     playRelayAudio(base64);
   });
-  connection.on("RelayFrame", (_fromId, base64) => {
+  connection.on("RelayFrame", (fromId, base64) => {
+    if (groupCall.active) {
+      const sender = userById(fromId);
+      const tile = groupTile(fromId, sender?.name || "");
+      const img = tile.querySelector("img");
+      img.src = "data:image/jpeg;base64," + base64;
+      img.classList.remove("hidden");
+      tile.querySelector(".avatar").classList.add("hidden");
+      return;
+    }
     if (!relay.active) startRelayMode();
     const img = $("relayVideo");
     img.src = "data:image/jpeg;base64," + base64;
     img.classList.remove("hidden");
     $("callAvatarWrap").classList.add("hidden");
+  });
+  connection.on("GroupCallStarted", (fromId, fromName, kind) => {
+    if (groupCall.active || call.peerId) return;
+    groupCall.pendingKind = kind;
+    $("groupCallText").textContent =
+      `📞 ${fromName} بدأ مكالمة جماعية ${kind === "video" ? "مرئية" : "صوتية"} في الغرفة العامة`;
+    $("groupCallBanner").classList.remove("hidden");
+    startRing();
+    setTimeout(() => { $("groupCallBanner").classList.add("hidden"); stopRing(); }, 30000);
+  });
+  connection.on("GroupCallJoined", (fromId, fromName) => {
+    if (groupCall.active) { groupTile(fromId, fromName); toast(`انضم ${fromName} إلى المكالمة الجماعية`); }
+  });
+  connection.on("GroupCallLeft", (fromId, fromName) => {
+    const tile = groupCall.tiles.get(fromId);
+    if (tile) { tile.remove(); groupCall.tiles.delete(fromId); }
+    if (groupCall.active) toast(`غادر ${fromName} المكالمة الجماعية`);
   });
   connection.on("CallRejected", () => { toast(tr().callRejected); endCall(false); });
   connection.on("CallEnded", () => { toast(tr().callEnded); endCall(false); });
@@ -429,8 +461,10 @@ function renderChatHead() {
   $("chatTitle").textContent = isGeneral ? tr().generalRoom : (peer ? peer.name : "—");
   $("chatAvatar").textContent = isGeneral ? "👥" : initials(peer ? peer.name : "?");
   $("chatAvatar").style.background = isGeneral ? "" : avatarColor(peer ? peer.name : "?");
-  $("audioCallBtn").disabled = isGeneral;
-  $("videoCallBtn").disabled = isGeneral;
+  $("audioCallBtn").disabled = false;
+  $("videoCallBtn").disabled = false;
+  $("audioCallBtn").title = isGeneral ? "مكالمة جماعية صوتية" : "Audio call";
+  $("videoCallBtn").title = isGeneral ? "مكالمة جماعية مرئية" : "Video call";
 }
 $("statusSelect").addEventListener("change", async (e) => {
   localStorage.setItem("metwally-status", e.target.value);
@@ -529,7 +563,11 @@ function messageElement(msg) {
   } else if (msg.kind === "image") {
     const img = document.createElement("img");
     img.src = msg.fileUrl; img.alt = msg.fileName || "image"; img.loading = "lazy";
-    img.addEventListener("click", () => window.open(msg.fileUrl, "_blank"));
+    img.addEventListener("click", () => {
+      $("lightboxImg").src = msg.fileUrl;
+      $("lightboxDownload").href = msg.fileUrl;
+      $("lightbox").classList.remove("hidden");
+    });
     el.appendChild(img);
   } else if (msg.kind === "voice") {
     const audio = document.createElement("audio");
@@ -663,7 +701,19 @@ let iceServers = [{ urls: "stun:stun.l.google.com:19302" }];
 
 $("audioCallBtn").addEventListener("click", () => startCall("audio"));
 $("videoCallBtn").addEventListener("click", () => startCall("video"));
-$("hangupBtn").addEventListener("click", () => endCall(true));
+$("hangupBtn").addEventListener("click", () => {
+  if (groupCall.active) { leaveGroupCall(true); endCall(false); }
+  else endCall(true);
+});
+$("joinGroupBtn").addEventListener("click", async () => {
+  $("groupCallBanner").classList.add("hidden");
+  stopRing();
+  await enterGroupCall(groupCall.pendingKind || "video", false);
+});
+$("ignoreGroupBtn").addEventListener("click", () => {
+  $("groupCallBanner").classList.add("hidden");
+  stopRing();
+});
 $("unmuteBtn").addEventListener("click", async () => {
   $("remoteVideo").muted = false; $("remoteAudio").muted = false;
   try { await $("remoteVideo").play(); await $("remoteAudio").play(); } catch { /* keep button */ }
@@ -808,7 +858,7 @@ function showCallScreen(name, kind, status) {
 }
 
 async function startCall(kind) {
-  if (selectedId === GENERAL) { toast(tr().pickUserFirst); return; }
+  if (selectedId === GENERAL) { await enterGroupCall(kind, true); return; }
   const peer = userById(selectedId);
   if (!peer) { toast(tr().peerOffline); return; }
   call.peerId = peer.id; call.peerName = peer.name; call.kind = kind; call.restarted = false;
@@ -863,6 +913,47 @@ async function acceptCall() {
 }
 
 
+
+// ---- Group call (general room) -------------------------------------------
+const groupCall = { active: false, kind: "video", tiles: new Map(), pendingKind: null };
+function groupTile(userId, name) {
+  let tile = groupCall.tiles.get(userId);
+  if (tile) return tile;
+  tile = document.createElement("div");
+  tile.className = "group-tile";
+  tile.innerHTML = `<span class="avatar big"></span><img class="hidden" alt="" />
+    <span class="tile-name"></span>`;
+  tile.querySelector(".avatar").textContent = initials(name || "?");
+  tile.querySelector(".avatar").style.background = avatarColor(name || "?");
+  tile.querySelector(".tile-name").textContent = name || "";
+  $("groupGrid").appendChild(tile);
+  groupCall.tiles.set(userId, tile);
+  return tile;
+}
+async function enterGroupCall(kind, announce) {
+  groupCall.active = true; groupCall.kind = kind;
+  call.kind = kind; call.peerId = GENERAL; call.peerName = tr().generalRoom;
+  try {
+    await getLocalMedia(kind);
+  } catch (err) { console.error(err); toast(tr().micDenied); groupCall.active = false; call.peerId = null; return; }
+  showCallScreen(tr().generalRoom, kind, "مكالمة جماعية جارية");
+  $("groupGrid").classList.remove("hidden");
+  $("callAvatarWrap").classList.add("hidden");
+  $("relayVideo").classList.add("hidden");
+  groupTile(me.id, me.name + " (" + tr().you + ")");
+  startRelayMode();
+  $("callDiag").textContent = "مكالمة جماعية عبر السيرفر — كل من ينضم يظهر هنا ✓";
+  if (announce) await connection.invoke("StartGroupCall", kind).catch(() => {});
+  else await connection.invoke("JoinGroupCall", kind).catch(() => {});
+}
+function leaveGroupCall(notify) {
+  if (!groupCall.active) return;
+  groupCall.active = false;
+  groupCall.tiles.clear();
+  $("groupGrid").innerHTML = "";
+  $("groupGrid").classList.add("hidden");
+  if (notify) connection.invoke("LeaveGroupCall").catch(() => {});
+}
 // ---- Server relay fallback (when WebRTC media cannot connect) -----------
 const relay = { active: false, audioCtx: null, processor: null, source: null,
                 playCtx: null, nextPlayTime: 0, frameTimer: null };
@@ -893,8 +984,9 @@ function startRelayMode() {
     relay.processor.onaudioprocess = (e) => {
       if (!relay.active || !call.peerId) return;
       const pcm = floatTo16BitPCM(e.inputBuffer.getChannelData(0));
-      connection.invoke("RelayAudio", call.peerId,
-        bytesToBase64(new Uint8Array(pcm.buffer))).catch(() => {});
+      const audioData = bytesToBase64(new Uint8Array(pcm.buffer));
+      if (groupCall.active) connection.invoke("RelayAudioAll", audioData).catch(() => {});
+      else connection.invoke("RelayAudio", call.peerId, audioData).catch(() => {});
     };
     relay.source.connect(relay.processor);
     relay.processor.connect(relay.audioCtx.destination);
@@ -905,10 +997,23 @@ function startRelayMode() {
     const ctx = canvas.getContext("2d");
     relay.frameTimer = setInterval(() => {
       const video = $("localVideo");
+      if (groupCall.active) {
+        const tile = groupCall.tiles.get(me.id);
+        if (tile && video.readyState >= 2) {
+          const img = tile.querySelector("img");
+          const c = document.createElement("canvas"); c.width = 320; c.height = 240;
+          c.getContext("2d").drawImage(video, 0, 0, 320, 240);
+          img.src = c.toDataURL("image/jpeg", 0.55);
+          img.classList.remove("hidden");
+          tile.querySelector(".avatar").classList.add("hidden");
+        }
+      }
       if (!relay.active || !call.peerId || video.readyState < 2) return;
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
       const jpeg = canvas.toDataURL("image/jpeg", 0.55).split(",")[1];
-      if (jpeg) connection.invoke("RelayFrame", call.peerId, jpeg).catch(() => {});
+      if (!jpeg) return;
+      if (groupCall.active) connection.invoke("RelayFrameAll", jpeg).catch(() => {});
+      else connection.invoke("RelayFrame", call.peerId, jpeg).catch(() => {});
     }, 500);
   }
 }
@@ -944,6 +1049,7 @@ function playRelayAudio(base64) {
 
 function endCall(notifyPeer) {
   stopRing();
+  if (groupCall.active) leaveGroupCall(true);
   stopRelayMode();
   clearTimeout(call.relayWatchdog);
   clearInterval(call.timer);
@@ -1019,6 +1125,10 @@ for (const emoji of EMOJIS) {
   $("emojiBar").appendChild(b);
 }
 $("emojiBtn").addEventListener("click", () => $("emojiBar").classList.toggle("hidden"));
+$("lightboxClose").addEventListener("click", () => $("lightbox").classList.add("hidden"));
+$("lightbox").addEventListener("click", (e) => {
+  if (e.target === $("lightbox")) $("lightbox").classList.add("hidden");
+});
 $("unpinBtn").addEventListener("click", () => { pins.delete(selectedId); renderPin(); });
 $("cancelReplyBtn").addEventListener("click", () => {
   replyTo = null; $("replyBar").classList.add("hidden");
