@@ -1,0 +1,580 @@
+"use strict";
+/* Metwally Chat client.
+   - SignalR  : presence, text, files/images/voice notes, typing, call signalling
+   - WebRTC   : peer-to-peer audio/video media (never passes through the server)
+   - Nothing is stored permanently: messages live in this tab's memory only. */
+
+const $ = (id) => document.getElementById(id);
+const GENERAL = "all";
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+
+const I18N = {
+  ar: {
+    tagline: "تواصل فوري بلا حساب وبلا قاعدة بيانات", yourName: "اسمك المؤقت",
+    namePlaceholder: "مثال: أحمد", join: "دخول", myStatus: "حالتي",
+    online: "متصل", away: "بالخارج", busy: "مشغول", onlineUsers: "المتصلون الآن",
+    generalRoom: "الغرفة العامة", everyone: "الجميع", you: "أنت",
+    typeMessage: "اكتب رسالة...", send: "إرسال", cancel: "إلغاء", sendVoice: "إرسال الصوت",
+    accept: "قبول", reject: "رفض", connected: "متصل", reconnecting: "جارٍ إعادة الاتصال...",
+    disconnected: "انقطع الاتصال", nameTooShort: "اكتب اسماً من حرفين على الأقل.",
+    joinFailed: "تعذّر الاتصال بالخادم. حاول مرة أخرى.",
+    joined: (n) => `انضم ${n} إلى المحادثة`, left: (n) => `غادر ${n} المحادثة`,
+    typing: (n) => `${n} يكتب الآن...`, noMessages: "لا توجد رسائل بعد. ابدأ المحادثة!",
+    pickUserFirst: "اختر مستخدماً من القائمة لإجراء مكالمة خاصة.",
+    fileTooLarge: "الملف أكبر من 10 ميجابايت.", sendFailed: "تعذّر إرسال الرسالة.",
+    micDenied: "لم نتمكن من الوصول إلى الميكروفون/الكاميرا. تحقق من الأذونات وHTTPS.",
+    incomingAudio: "مكالمة صوتية واردة", incomingVideo: "مكالمة مرئية واردة",
+    calling: (n) => `جارٍ الاتصال بـ ${n}...`, inCall: "مكالمة جارية",
+    callRejected: "تم رفض المكالمة.", callEnded: "انتهت المكالمة.",
+    peerOffline: "هذا المستخدم لم يعد متصلاً.", download: "تنزيل",
+    installReady: "يمكنك تثبيت التطبيق على جهازك من زر التثبيت.",
+  },
+  en: {
+    tagline: "Instant messaging — no account, no database", yourName: "Your temporary name",
+    namePlaceholder: "e.g. Ahmed", join: "Join", myStatus: "My status",
+    online: "Online", away: "Away", busy: "Busy", onlineUsers: "Online now",
+    generalRoom: "General room", everyone: "Everyone", you: "you",
+    typeMessage: "Type a message...", send: "Send", cancel: "Cancel", sendVoice: "Send voice",
+    accept: "Accept", reject: "Reject", connected: "Connected", reconnecting: "Reconnecting...",
+    disconnected: "Disconnected", nameTooShort: "Please enter a name of at least 2 characters.",
+    joinFailed: "Could not reach the server. Please try again.",
+    joined: (n) => `${n} joined the chat`, left: (n) => `${n} left the chat`,
+    typing: (n) => `${n} is typing...`, noMessages: "No messages yet. Say hello!",
+    pickUserFirst: "Pick a user from the list to start a private call.",
+    fileTooLarge: "File is larger than 10 MB.", sendFailed: "Could not send the message.",
+    micDenied: "Could not access microphone/camera. Check permissions and HTTPS.",
+    incomingAudio: "Incoming audio call", incomingVideo: "Incoming video call",
+    calling: (n) => `Calling ${n}...`, inCall: "Call in progress",
+    callRejected: "The call was rejected.", callEnded: "Call ended.",
+    peerOffline: "That user is no longer online.", download: "Download",
+    installReady: "You can install the app on your device with the install button.",
+  },
+};
+
+let lang = localStorage.getItem("metwally-lang") || "ar";
+const t = () => I18N[lang];
+
+let connection = null;
+let me = null;                 // { id, name, status }
+let myName = "";
+let users = [];                // presence list from the server
+let selectedId = GENERAL;      // GENERAL or a user id
+const messages = [];           // in-memory only, by design
+const unread = new Map();      // conversation id -> count
+let typingTimer = null, typingSent = false;
+
+// ---- Language -----------------------------------------------------------
+function applyLanguage() {
+  document.documentElement.lang = lang;
+  document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
+  document.querySelectorAll("[data-i18n]").forEach((el) => { el.textContent = t()[el.dataset.i18n]; });
+  document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => { el.placeholder = t()[el.dataset.i18nPlaceholder]; });
+  $("langToggle").textContent = lang === "ar" ? "EN" : "ع";
+  $("langToggleLogin").textContent = lang === "ar" ? "English" : "العربية";
+  localStorage.setItem("metwally-lang", lang);
+  renderUsers(); renderChatHead(); renderMessages();
+}
+function toggleLanguage() { lang = lang === "ar" ? "en" : "ar"; applyLanguage(); }
+$("langToggle").addEventListener("click", toggleLanguage);
+$("langToggleLogin").addEventListener("click", toggleLanguage);
+
+// ---- Helpers ------------------------------------------------------------
+function toast(text) {
+  const el = $("toast"); el.textContent = text; el.classList.remove("hidden");
+  clearTimeout(toast._timer); toast._timer = setTimeout(() => el.classList.add("hidden"), 3500);
+}
+function initials(name) { return (name || "?").trim().slice(0, 1).toUpperCase(); }
+function userById(id) { return users.find((u) => u.id === id); }
+function conversationOf(msg) {
+  if (msg.recipientId === GENERAL) return GENERAL;
+  return msg.senderId === me.id ? msg.recipientId : msg.senderId;
+}
+function formatSize(bytes) {
+  if (bytes < 1024) return bytes + " B";
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+  return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+}
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+}
+
+// ---- Join / connection --------------------------------------------------
+$("joinBtn").addEventListener("click", join);
+$("nameInput").addEventListener("keydown", (e) => { if (e.key === "Enter") join(); });
+
+async function startConnection(transport, timeoutMs) {
+  connection = new signalR.HubConnectionBuilder()
+    .withUrl("/hubs/chat", transport ? { transport } : {})
+    .withAutomaticReconnect([0, 2000, 5000, 10000, 30000])
+    .build();
+  wireHubEvents();
+  await Promise.race([
+    connection.start(),
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error("Connection timed out.")), timeoutMs)),
+  ]);
+}
+
+async function join() {
+  myName = $("nameInput").value.trim();
+  if (myName.length < 2) { $("loginError").textContent = t().nameTooShort; return; }
+  $("loginError").textContent = "";
+  $("joinBtn").disabled = true;
+  try {
+    // Some proxies/tunnels break WebSockets silently, so if the default
+    // transport does not connect quickly, retry over Long Polling.
+    const tunnelHost = /tunnelmole|pinggy|lhr\.life/.test(location.hostname);
+    try {
+      await startConnection(
+        tunnelHost ? signalR.HttpTransportType.LongPolling : undefined,
+        tunnelHost ? 30000 : 8000);
+    } catch (firstErr) {
+      console.warn("Default transport failed, retrying with Long Polling.", firstErr);
+      try {
+        await Promise.race([
+          connection.stop(),
+          new Promise((resolve) => setTimeout(resolve, 3000)),
+        ]);
+      } catch { /* already closed */ }
+      await startConnection(signalR.HttpTransportType.LongPolling, 30000);
+    }
+    me = await connection.invoke("Register", myName);
+    $("loginScreen").classList.add("hidden");
+    $("appScreen").classList.remove("hidden");
+    $("myName").textContent = me.name;
+    $("myAvatar").textContent = initials(me.name);
+    setConnState("online", t().connected);
+    renderUsers(); renderChatHead(); renderMessages();
+    $("messageInput").focus();
+  } catch (err) {
+    console.error(err);
+    $("loginError").textContent = t().joinFailed;
+  } finally {
+    $("joinBtn").disabled = false;
+  }
+}
+
+function setConnState(dotClass, text) {
+  $("connDot").className = "dot " + dotClass;
+  $("connText").textContent = text;
+}
+
+function wireHubEvents() {
+  connection.on("UsersUpdated", (list) => { users = list; renderUsers(); renderChatHead(); });
+  connection.on("UserJoined", (u) => addSystemMessage(t().joined(u.name)));
+  connection.on("UserLeft", (u) => {
+    addSystemMessage(t().left(u.name));
+    if (selectedId === u.id) selectConversation(GENERAL);
+    if (call.peerId === u.id) endCall(false);
+  });
+  connection.on("ReceiveMessage", (msg) => {
+    messages.push(msg);
+    const conv = conversationOf(msg);
+    if (conv !== selectedId && msg.senderId !== me.id) {
+      unread.set(conv, (unread.get(conv) || 0) + 1);
+      renderUsers();
+    }
+    renderMessages();
+  });
+  connection.on("Typing", (senderId, senderName, recipientId, isTyping) => {
+    const relevant = recipientId === GENERAL ? selectedId === GENERAL : selectedId === senderId;
+    $("typingText").textContent = relevant && isTyping ? t().typing(senderName) : "";
+    if (isTyping) {
+      clearTimeout(wireHubEvents._typingClear);
+      wireHubEvents._typingClear = setTimeout(() => { $("typingText").textContent = ""; }, 3000);
+    }
+  });
+
+  // WebRTC signalling
+  connection.on("IncomingCall", onIncomingCall);
+  connection.on("CallAnswered", async (_fromId, answerSdp) => {
+    if (call.pc) await call.pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
+    $("callStatus").textContent = t().inCall;
+  });
+  connection.on("IceCandidate", async (_fromId, candidateJson) => {
+    const candidate = JSON.parse(candidateJson);
+    if (call.pc && call.pc.remoteDescription) {
+      try { await call.pc.addIceCandidate(candidate); } catch (e) { console.warn(e); }
+    } else {
+      call.pendingIce.push(candidate);
+    }
+  });
+  connection.on("CallRejected", () => { toast(t().callRejected); endCall(false); });
+  connection.on("CallEnded", () => { toast(t().callEnded); endCall(false); });
+
+  connection.onreconnecting(() => setConnState("away", t().reconnecting));
+  connection.onreconnected(async () => {
+    // A reconnect is a brand-new temporary identity on the server.
+    me = await connection.invoke("Register", myName);
+    setConnState("online", t().connected);
+  });
+  connection.onclose(() => setConnState("offline", t().disconnected));
+}
+
+// ---- Presence / sidebar -------------------------------------------------
+function renderUsers() {
+  if (!me) return;
+  $("onlineCount").textContent = users.length;
+  const list = $("userList");
+  list.innerHTML = "";
+
+  const general = document.createElement("li");
+  general.className = "user-item" + (selectedId === GENERAL ? " active" : "");
+  general.innerHTML = `<span class="avatar">👥</span>
+    <span class="grow"><strong></strong><small>${t().everyone}</small></span>`;
+  general.querySelector("strong").textContent = t().generalRoom;
+  appendBadge(general, GENERAL);
+  general.addEventListener("click", () => selectConversation(GENERAL));
+  list.appendChild(general);
+
+  for (const u of users) {
+    if (u.id === me.id) continue;
+    const li = document.createElement("li");
+    li.className = "user-item" + (selectedId === u.id ? " active" : "");
+    li.innerHTML = `<span class="avatar"></span>
+      <span class="grow"><strong></strong>
+      <small><span class="dot ${u.status}"></span>${t()[u.status] || u.status}</small></span>`;
+    li.querySelector(".avatar").textContent = initials(u.name);
+    li.querySelector("strong").textContent = u.name;
+    appendBadge(li, u.id);
+    li.addEventListener("click", () => selectConversation(u.id));
+    list.appendChild(li);
+  }
+}
+function appendBadge(li, convId) {
+  const count = unread.get(convId) || 0;
+  if (count > 0) {
+    const badge = document.createElement("span");
+    badge.className = "badge"; badge.textContent = count;
+    li.appendChild(badge);
+  }
+}
+function selectConversation(id) {
+  selectedId = id;
+  unread.delete(id);
+  $("typingText").textContent = "";
+  closeSidebar();
+  renderUsers(); renderChatHead(); renderMessages();
+}
+function renderChatHead() {
+  if (!me) return;
+  const isGeneral = selectedId === GENERAL;
+  const peer = isGeneral ? null : userById(selectedId);
+  $("chatTitle").textContent = isGeneral ? t().generalRoom : (peer ? peer.name : "—");
+  $("chatAvatar").textContent = isGeneral ? "👥" : initials(peer ? peer.name : "?");
+  $("audioCallBtn").disabled = isGeneral;
+  $("videoCallBtn").disabled = isGeneral;
+}
+$("statusSelect").addEventListener("change", async (e) => {
+  try { await connection.invoke("SetStatus", e.target.value); } catch (err) { console.error(err); }
+});
+
+// Mobile sidebar
+function closeSidebar() { $("sidebar").classList.remove("open"); $("sidebarBackdrop").classList.add("hidden"); }
+$("menuBtn").addEventListener("click", () => {
+  $("sidebar").classList.add("open"); $("sidebarBackdrop").classList.remove("hidden");
+});
+$("sidebarBackdrop").addEventListener("click", closeSidebar);
+
+// ---- Messages -----------------------------------------------------------
+function addSystemMessage(text) {
+  messages.push({ kind: "system", text, recipientId: GENERAL, senderId: "", sentAt: new Date().toISOString() });
+  renderMessages();
+}
+function renderMessages() {
+  if (!me) return;
+  const box = $("messages");
+  const visible = messages.filter((m) => m.kind === "system" || conversationOf(m) === selectedId);
+  box.innerHTML = "";
+  if (visible.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "empty"; empty.textContent = t().noMessages;
+    box.appendChild(empty); return;
+  }
+  for (const msg of visible) box.appendChild(messageElement(msg));
+  box.scrollTop = box.scrollHeight;
+}
+function messageElement(msg) {
+  if (msg.kind === "system") {
+    const el = document.createElement("div");
+    el.className = "system-msg"; el.textContent = msg.text;
+    return el;
+  }
+  const el = document.createElement("div");
+  el.className = "msg" + (msg.senderId === me.id ? " mine" : "");
+
+  const sender = document.createElement("span");
+  sender.className = "sender";
+  sender.textContent = msg.senderId === me.id ? t().you : msg.senderName;
+  el.appendChild(sender);
+
+  if (msg.kind === "text") {
+    el.appendChild(document.createTextNode(msg.text));
+  } else if (msg.kind === "image") {
+    const img = document.createElement("img");
+    img.src = msg.fileUrl; img.alt = msg.fileName || "image"; img.loading = "lazy";
+    img.addEventListener("click", () => window.open(msg.fileUrl, "_blank"));
+    el.appendChild(img);
+  } else if (msg.kind === "voice") {
+    const audio = document.createElement("audio");
+    audio.controls = true; audio.src = msg.fileUrl; audio.preload = "metadata";
+    el.appendChild(audio);
+  } else {
+    const link = document.createElement("a");
+    link.className = "file"; link.href = msg.fileUrl; link.download = msg.fileName || "file";
+    link.textContent = `📄 ${msg.fileName} (${formatSize(msg.size)}) — ${t().download}`;
+    el.appendChild(link);
+  }
+
+  const time = document.createElement("time");
+  time.textContent = new Date(msg.sentAt).toLocaleTimeString(lang === "ar" ? "ar-EG" : "en-GB",
+    { hour: "2-digit", minute: "2-digit" });
+  el.appendChild(time);
+  return el;
+}
+
+async function sendText() {
+  const input = $("messageInput");
+  const text = input.value.trim();
+  if (!text) return;
+  try {
+    await connection.invoke("SendText", selectedId, text);
+    input.value = ""; input.style.height = "auto";
+    sendTyping(false);
+  } catch (err) { console.error(err); toast(t().sendFailed); }
+}
+$("sendBtn").addEventListener("click", sendText);
+$("messageInput").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendText(); }
+});
+$("messageInput").addEventListener("input", (e) => {
+  e.target.style.height = "auto";
+  e.target.style.height = Math.min(e.target.scrollHeight, 120) + "px";
+  sendTyping(true);
+  clearTimeout(typingTimer);
+  typingTimer = setTimeout(() => sendTyping(false), 1800);
+});
+function sendTyping(isTyping) {
+  if (!connection || typingSent === isTyping) return;
+  typingSent = isTyping;
+  connection.invoke("Typing", selectedId, isTyping).catch(() => { typingSent = !isTyping; });
+}
+
+// ---- Files / images -----------------------------------------------------
+$("attachBtn").addEventListener("click", () => $("fileInput").click());
+$("fileInput").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (file) await sendFile(file, file.type.startsWith("image/") ? "image" : "file");
+});
+async function sendFile(blob, kind, forcedName) {
+  if (blob.size > MAX_FILE_BYTES) { toast(t().fileTooLarge); return; }
+  try {
+    const base64 = await blobToBase64(blob);
+    await connection.invoke("SendFile", selectedId,
+      forcedName || blob.name || "file",
+      blob.type || "application/octet-stream", base64, kind);
+  } catch (err) { console.error(err); toast(t().sendFailed); }
+}
+
+// ---- Voice notes --------------------------------------------------------
+let recorder = null, recordedChunks = [], recordStartedAt = 0, recordTimer = null;
+$("recordBtn").addEventListener("click", async () => {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    recordedChunks = [];
+    recorder = new MediaRecorder(stream);
+    recorder.ondataavailable = (e) => { if (e.data.size) recordedChunks.push(e.data); };
+    recorder.onstop = () => stream.getTracks().forEach((track) => track.stop());
+    recorder.start();
+    recordStartedAt = Date.now();
+    $("recordBar").classList.remove("hidden");
+    recordTimer = setInterval(() => {
+      const s = Math.floor((Date.now() - recordStartedAt) / 1000);
+      $("recordTime").textContent =
+        String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+    }, 250);
+  } catch (err) { console.error(err); toast(t().micDenied); }
+});
+function stopRecording(send) {
+  clearInterval(recordTimer);
+  $("recordBar").classList.add("hidden");
+  if (!recorder) return;
+  const mime = recorder.mimeType || "audio/webm";
+  recorder.onstop = async () => {
+    recorder.stream.getTracks().forEach((track) => track.stop());
+    if (send && recordedChunks.length) {
+      const ext = mime.includes("mp4") ? "m4a" : mime.includes("ogg") ? "ogg" : "webm";
+      await sendFile(new Blob(recordedChunks, { type: mime }), "voice", `voice-${Date.now()}.${ext}`);
+    }
+    recorder = null;
+  };
+  recorder.stop();
+}
+$("cancelRecordBtn").addEventListener("click", () => stopRecording(false));
+$("sendRecordBtn").addEventListener("click", () => stopRecording(true));
+
+// ---- WebRTC calls -------------------------------------------------------
+const call = {
+  pc: null, localStream: null, peerId: null, peerName: "", kind: "audio",
+  pendingIce: [], incoming: null, // { fromId, fromName, kind, offerSdp }
+};
+let iceServers = [{ urls: "stun:stun.l.google.com:19302" }];
+fetch("/api/config").then((r) => r.json())
+  .then((cfg) => { if (cfg.iceServers) iceServers = cfg.iceServers; })
+  .catch(() => {});
+
+$("audioCallBtn").addEventListener("click", () => startCall("audio"));
+$("videoCallBtn").addEventListener("click", () => startCall("video"));
+$("hangupBtn").addEventListener("click", () => endCall(true));
+$("acceptBtn").addEventListener("click", acceptCall);
+$("rejectBtn").addEventListener("click", async () => {
+  $("incomingModal").classList.add("hidden");
+  if (call.incoming) await connection.invoke("RejectCall", call.incoming.fromId, "rejected").catch(() => {});
+  call.incoming = null;
+});
+$("muteBtn").addEventListener("click", () => {
+  const track = call.localStream?.getAudioTracks()[0];
+  if (track) { track.enabled = !track.enabled; $("muteBtn").classList.toggle("off", !track.enabled); }
+});
+$("cameraBtn").addEventListener("click", () => {
+  const track = call.localStream?.getVideoTracks()[0];
+  if (track) { track.enabled = !track.enabled; $("cameraBtn").classList.toggle("off", !track.enabled); }
+});
+
+async function createPeerConnection(peerId) {
+  call.pc = new RTCPeerConnection({ iceServers });
+  call.pendingIce = [];
+  call.pc.onicecandidate = (e) => {
+    if (e.candidate) {
+      connection.invoke("SendIceCandidate", peerId, JSON.stringify(e.candidate)).catch(() => {});
+    }
+  };
+  call.pc.ontrack = (e) => {
+    $("remoteVideo").srcObject = e.streams[0];
+    if (call.kind === "video") $("callAvatarWrap").classList.add("hidden");
+  };
+  call.pc.onconnectionstatechange = () => {
+    if (["failed", "disconnected", "closed"].includes(call.pc.connectionState) && call.peerId) {
+      // Give ICE a moment to recover on "disconnected" before giving up.
+      if (call.pc.connectionState !== "disconnected") endCall(false);
+    }
+  };
+  for (const track of call.localStream.getTracks()) call.pc.addTrack(track, call.localStream);
+}
+async function flushPendingIce() {
+  for (const candidate of call.pendingIce) {
+    try { await call.pc.addIceCandidate(candidate); } catch (e) { console.warn(e); }
+  }
+  call.pendingIce = [];
+}
+async function getLocalMedia(kind) {
+  call.localStream = await navigator.mediaDevices.getUserMedia(
+    { audio: true, video: kind === "video" });
+  $("localVideo").srcObject = call.localStream;
+  $("localVideo").classList.toggle("hidden", kind !== "video");
+  $("cameraBtn").classList.toggle("hidden", kind !== "video");
+}
+function showCallScreen(name, kind, status) {
+  $("callScreen").classList.remove("hidden");
+  $("callAvatarWrap").classList.remove("hidden");
+  $("callAvatar").textContent = initials(name);
+  $("callName").textContent = name;
+  $("callStatus").textContent = status;
+  $("muteBtn").classList.remove("off"); $("cameraBtn").classList.remove("off");
+}
+
+async function startCall(kind) {
+  if (selectedId === GENERAL) { toast(t().pickUserFirst); return; }
+  const peer = userById(selectedId);
+  if (!peer) { toast(t().peerOffline); return; }
+  call.peerId = peer.id; call.peerName = peer.name; call.kind = kind;
+  try {
+    await getLocalMedia(kind);
+    showCallScreen(peer.name, kind, t().calling(peer.name));
+    await createPeerConnection(peer.id);
+    const offer = await call.pc.createOffer();
+    await call.pc.setLocalDescription(offer);
+    await connection.invoke("StartCall", peer.id, kind, offer.sdp);
+  } catch (err) {
+    console.error(err);
+    toast(err?.message?.includes("no longer online") ? t().peerOffline : t().micDenied);
+    endCall(false);
+  }
+}
+
+function onIncomingCall(fromId, fromName, kind, offerSdp) {
+  if (call.peerId) { // already in a call: politely decline
+    connection.invoke("RejectCall", fromId, "busy").catch(() => {});
+    return;
+  }
+  call.incoming = { fromId, fromName, kind, offerSdp };
+  $("callerAvatar").textContent = initials(fromName);
+  $("callerName").textContent = fromName;
+  $("incomingKind").textContent = kind === "video" ? t().incomingVideo : t().incomingAudio;
+  $("incomingModal").classList.remove("hidden");
+}
+
+async function acceptCall() {
+  const incoming = call.incoming;
+  $("incomingModal").classList.add("hidden");
+  if (!incoming) return;
+  call.peerId = incoming.fromId; call.peerName = incoming.fromName; call.kind = incoming.kind;
+  call.incoming = null;
+  try {
+    await getLocalMedia(incoming.kind);
+    showCallScreen(incoming.fromName, incoming.kind, t().inCall);
+    await createPeerConnection(incoming.fromId);
+    await call.pc.setRemoteDescription({ type: "offer", sdp: incoming.offerSdp });
+    await flushPendingIce();
+    const answer = await call.pc.createAnswer();
+    await call.pc.setLocalDescription(answer);
+    await connection.invoke("AnswerCall", incoming.fromId, answer.sdp);
+  } catch (err) {
+    console.error(err); toast(t().micDenied);
+    await connection.invoke("RejectCall", incoming.fromId, "media-error").catch(() => {});
+    endCall(false);
+  }
+}
+
+function endCall(notifyPeer) {
+  if (notifyPeer && call.peerId && connection) {
+    connection.invoke("EndCall", call.peerId).catch(() => {});
+  }
+  if (call.pc) { call.pc.onconnectionstatechange = null; call.pc.close(); call.pc = null; }
+  if (call.localStream) {
+    call.localStream.getTracks().forEach((track) => track.stop());
+    call.localStream = null;
+  }
+  call.peerId = null; call.pendingIce = [];
+  $("remoteVideo").srcObject = null; $("localVideo").srcObject = null;
+  $("callScreen").classList.add("hidden");
+}
+
+// ---- PWA ----------------------------------------------------------------
+let installPrompt = null;
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  installPrompt = e;
+  $("installBtn").classList.remove("hidden");
+});
+$("installBtn").addEventListener("click", async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice;
+  installPrompt = null;
+  $("installBtn").classList.add("hidden");
+});
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("service-worker.js").catch((e) => console.warn(e));
+}
+
+applyLanguage();
+$("nameInput").value = sessionStorage.getItem("metwally-name") || "";
+$("nameInput").addEventListener("change", (e) =>
+  sessionStorage.setItem("metwally-name", e.target.value.trim()));
