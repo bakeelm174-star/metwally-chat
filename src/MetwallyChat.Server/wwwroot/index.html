@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="icons/icon-192.png" />
   <link rel="apple-touch-icon" href="icons/icon-192.png" />
-  <link rel="stylesheet" href="css/app.css?v=11" />
+  <link rel="stylesheet" href="css/app.css?v=13" />
 </head>
 <body>
 
@@ -124,12 +124,15 @@
   <!-- Active call -->
   <div id="callScreen" class="call-screen hidden">
     <video id="remoteVideo" autoplay playsinline></video>
+    <audio id="remoteAudio" autoplay></audio>
+    <button id="unmuteBtn" class="welcome-play hidden" type="button">🔊 اضغط لتشغيل الصوت</button>
     <div id="callAvatarWrap" class="call-avatar-wrap">
       <span id="callAvatar" class="avatar huge"></span>
       <h2 id="callName"></h2>
     </div>
     <video id="localVideo" autoplay playsinline muted></video>
     <p id="callStatus" class="call-status"></p>
+    <p id="callDiag" class="call-diag"></p>
     <div class="call-actions">
       <button id="muteBtn" class="call-btn" title="Mute">🎙️</button>
       <button id="cameraBtn" class="call-btn" title="Camera">🎥</button>
@@ -196,6 +199,6 @@
   <div id="toast" class="toast hidden" role="status"></div>
 
   <script src="lib/signalr.min.js"></script>
-  <script src="js/app.js?v=12"></script>
+  <script src="js/app.js?v=13"></script>
 </body>
 </html>
