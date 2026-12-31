@@ -1,0 +1,26 @@
+# Render Blueprint: https://render.com/docs/blueprint-spec
+# One Docker web service. Render terminates HTTPS in front of the container
+# and injects PORT; the app binds to 0.0.0.0:$PORT (see Program.cs).
+services:
+  - type: web
+    name: metwally-chat
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    # IMPORTANT: keep exactly one instance. All state (users, files) lives in
+    # RAM inside this process, so a second instance would split the chat.
+    numInstances: 1
+    envVars:
+      # Minutes an uploaded image/file/voice note stays in RAM (default 30).
+      - key: FILE_TTL_MINUTES
+        value: "30"
+      # Optional TURN server for WebRTC calls on strict NAT networks.
+      # Leave unset to use public STUN only; fill these in the Render
+      # dashboard (Environment tab) if calls fail between some networks.
+      - key: TURN_URL
+        sync: false
+      - key: TURN_USERNAME
+        sync: false
+      - key: TURN_CREDENTIAL
+        sync: false
