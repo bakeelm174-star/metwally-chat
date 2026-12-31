@@ -1,0 +1,18 @@
+# .NET
+**/bin/
+**/obj/
+*.user
+*.suo
+.vs/
+TestResults/
+
+# Node (integration tests + Electron packaging)
+**/node_modules/
+packaging/electron/dist/
+
+# Misc
+*.zip
+.DS_Store
+.env
+publish/
+src/MetwallyChat.Server/wwwroot/icons/*.png
