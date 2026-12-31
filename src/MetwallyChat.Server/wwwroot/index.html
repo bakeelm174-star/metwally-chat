@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="icons/icon-192.png" />
   <link rel="apple-touch-icon" href="icons/icon-192.png" />
-  <link rel="stylesheet" href="css/app.css?v=8" />
+  <link rel="stylesheet" href="css/app.css?v=11" />
 </head>
 <body>
 
@@ -74,11 +74,14 @@
           <small id="typingText" class="typing"></small>
         </div>
         <div class="head-actions">
+          <button id="aboutBtnTop" class="icon-btn" title="About">ℹ️</button>
           <button id="audioCallBtn" class="icon-btn" title="Audio call">📞</button>
           <button id="videoCallBtn" class="icon-btn" title="Video call">🎥</button>
         </div>
       </header>
 
+      <div id="pinBar" class="pin-bar hidden"><span>📌</span><span id="pinText"></span>
+        <button id="unpinBtn" class="ghost" type="button">✕</button></div>
       <div id="messages" class="messages"></div>
 
       <div id="replyBar" class="reply-bar hidden">
@@ -130,6 +133,7 @@
     <div class="call-actions">
       <button id="muteBtn" class="call-btn" title="Mute">🎙️</button>
       <button id="cameraBtn" class="call-btn" title="Camera">🎥</button>
+      <button id="switchCameraBtn" class="call-btn" title="Switch camera">🔄</button>
       <button id="hangupBtn" class="call-btn hangup" title="Hang up">📞</button>
     </div>
   </div>
@@ -164,12 +168,34 @@
       </div>
       <label class="welcome-toggle"><input type="checkbox" id="welcomeSoundToggle" checked />
         تشغيل صوت الترحيب عند الدخول</label>
+      <label class="welcome-toggle"><input type="checkbox" id="hidePreviewToggle" />
+        إخفاء نص الرسالة في الإشعارات</label>
+      <div class="flow">
+        <span>📱 المتصفح</span><b>← SignalR →</b><span>🖥️ السيرفر (RAM فقط)</span><b>← WebRTC →</b><span>📱 الطرف الآخر</span>
+      </div>
+      <p class="about-tech">الرسائل تمر عبر SignalR، والصوت والفيديو مباشرة بين الجهازين عبر WebRTC،
+         ولا تُحفظ أي بيانات في قاعدة بيانات.</p>
+      <div class="modal-actions">
+        <button id="demoBtn" class="primary" type="button">🎬 وضع العرض التجريبي</button>
+        <button id="lockBtn" class="ghost" type="button">🔒 قفل برقم سري</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="lockScreen" class="modal hidden">
+    <div class="modal-card">
+      <img src="icons/icon-192.png" alt="" class="logo" style="width:80px;height:80px;border-radius:22px" />
+      <h2>يمن تشات مقفل 🔒</h2>
+      <input id="pinInput" type="password" inputmode="numeric" maxlength="8" placeholder="الرقم السري"
+             style="padding:.8rem;border:1px solid var(--border);border-radius:12px;font:inherit;text-align:center" />
+      <button id="unlockBtn" class="primary" type="button">فتح</button>
+      <p id="pinError" class="error"></p>
     </div>
   </div>
 
   <div id="toast" class="toast hidden" role="status"></div>
 
   <script src="lib/signalr.min.js"></script>
-  <script src="js/app.js?v=9"></script>
+  <script src="js/app.js?v=11"></script>
 </body>
 </html>
