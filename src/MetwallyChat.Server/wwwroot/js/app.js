@@ -317,6 +317,17 @@ function wireHubEvents() {
       call.pendingIce.push(candidate);
     }
   });
+  connection.on("RelayAudio", (_fromId, base64) => {
+    if (!relay.active) startRelayMode();
+    playRelayAudio(base64);
+  });
+  connection.on("RelayFrame", (_fromId, base64) => {
+    if (!relay.active) startRelayMode();
+    const img = $("relayVideo");
+    img.src = "data:image/jpeg;base64," + base64;
+    img.classList.remove("hidden");
+    $("callAvatarWrap").classList.add("hidden");
+  });
   connection.on("CallRejected", () => { toast(tr().callRejected); endCall(false); });
   connection.on("CallEnded", () => { toast(tr().callEnded); endCall(false); });
 
@@ -758,7 +769,10 @@ async function createPeerConnection(peerId) {
   call.pc.oniceconnectionstatechange = () => {
     const st = call.pc.iceConnectionState;
     if (st === "checking") $("callDiag").textContent = "جارٍ البحث عن مسار للصوت والصورة...";
-    if (st === "failed") $("callDiag").textContent = "تعذّر إيجاد مسار — جرّب نفس شبكة الواي فاي أو فعّل TURN خاصاً";
+    if (st === "failed") {
+      $("callDiag").textContent = "جارٍ التحويل إلى وضع الوسيط عبر السيرفر...";
+      setTimeout(startRelayMode, 1500);
+    }
     if (st === "connected" || st === "completed") $("callDiag").textContent = "مسار الصوت والصورة جاهز ✓";
   };
   for (const track of call.localStream.getTracks()) call.pc.addTrack(track, call.localStream);
@@ -781,6 +795,10 @@ async function getLocalMedia(kind) {
   $("cameraBtn").classList.toggle("hidden", kind !== "video");
 }
 function showCallScreen(name, kind, status) {
+  clearTimeout(call.relayWatchdog);
+  call.relayWatchdog = setTimeout(() => {
+    if (call.peerId && call.pc && call.pc.connectionState !== "connected") startRelayMode();
+  }, 10000);
   $("callScreen").classList.remove("hidden");
   $("callAvatarWrap").classList.remove("hidden");
   $("callAvatar").textContent = initials(name);
@@ -844,8 +862,90 @@ async function acceptCall() {
   }
 }
 
+
+// ---- Server relay fallback (when WebRTC media cannot connect) -----------
+const relay = { active: false, audioCtx: null, processor: null, source: null,
+                playCtx: null, nextPlayTime: 0, frameTimer: null };
+function floatTo16BitPCM(float32) {
+  const out = new Int16Array(float32.length);
+  for (let i = 0; i < float32.length; i++) {
+    const v = Math.max(-1, Math.min(1, float32[i]));
+    out[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
+  }
+  return out;
+}
+function bytesToBase64(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 8192) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  }
+  return btoa(bin);
+}
+function startRelayMode() {
+  if (relay.active || !call.peerId || !call.localStream) return;
+  relay.active = true;
+  $("callDiag").textContent = "وضع الوسيط عبر السيرفر — الصوت والصورة يمران الآن ✓";
+  $("callAvatarWrap").classList.toggle("hidden", call.kind === "video");
+  try {
+    relay.audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+    relay.source = relay.audioCtx.createMediaStreamSource(call.localStream);
+    relay.processor = relay.audioCtx.createScriptProcessor(4096, 1, 1);
+    relay.processor.onaudioprocess = (e) => {
+      if (!relay.active || !call.peerId) return;
+      const pcm = floatTo16BitPCM(e.inputBuffer.getChannelData(0));
+      connection.invoke("RelayAudio", call.peerId,
+        bytesToBase64(new Uint8Array(pcm.buffer))).catch(() => {});
+    };
+    relay.source.connect(relay.processor);
+    relay.processor.connect(relay.audioCtx.destination);
+  } catch (err) { console.warn("relay audio", err); }
+  if (call.kind === "video") {
+    const canvas = document.createElement("canvas");
+    canvas.width = 320; canvas.height = 240;
+    const ctx = canvas.getContext("2d");
+    relay.frameTimer = setInterval(() => {
+      const video = $("localVideo");
+      if (!relay.active || !call.peerId || video.readyState < 2) return;
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const jpeg = canvas.toDataURL("image/jpeg", 0.55).split(",")[1];
+      if (jpeg) connection.invoke("RelayFrame", call.peerId, jpeg).catch(() => {});
+    }, 500);
+  }
+}
+function stopRelayMode() {
+  relay.active = false;
+  clearInterval(relay.frameTimer); relay.frameTimer = null;
+  try { relay.processor?.disconnect(); relay.source?.disconnect(); } catch { /* ignore */ }
+  try { relay.audioCtx?.close(); } catch { /* ignore */ }
+  relay.processor = relay.source = relay.audioCtx = null;
+  $("relayVideo").classList.add("hidden");
+}
+function playRelayAudio(base64) {
+  try {
+    relay.playCtx = relay.playCtx ||
+      new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+    if (relay.playCtx.state === "suspended") relay.playCtx.resume().catch(() => {});
+    const bin = atob(base64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const pcm = new Int16Array(bytes.buffer);
+    const buffer = relay.playCtx.createBuffer(1, pcm.length, 16000);
+    const channel = buffer.getChannelData(0);
+    for (let i = 0; i < pcm.length; i++) channel[i] = pcm[i] / 0x8000;
+    const src = relay.playCtx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(relay.playCtx.destination);
+    const now = relay.playCtx.currentTime;
+    relay.nextPlayTime = Math.max(now + 0.05, relay.nextPlayTime || 0);
+    src.start(relay.nextPlayTime);
+    relay.nextPlayTime += buffer.duration;
+  } catch (err) { console.warn("relay play", err); }
+}
+
 function endCall(notifyPeer) {
   stopRing();
+  stopRelayMode();
+  clearTimeout(call.relayWatchdog);
   clearInterval(call.timer);
   if (notifyPeer && call.peerId && connection) {
     connection.invoke("EndCall", call.peerId).catch(() => {});
