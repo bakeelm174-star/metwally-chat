@@ -1,7 +1,7 @@
-/* Metwally Chat service worker.
+/* Yemen Chat service worker.
    Caches only the app shell so the PWA installs and opens fast.
    Chat traffic (/hubs, /api) is always network-only: nothing is stored. */
-const CACHE = "metwally-chat-v3";
+const CACHE = "yemen-chat-v7";
 const APP_SHELL = [
   ".", "index.html", "css/app.css", "js/app.js", "lib/signalr.min.js",
   "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png",
