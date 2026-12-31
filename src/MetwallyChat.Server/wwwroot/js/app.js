@@ -1,4 +1,5 @@
 "use strict";
+(() => {
 /* Metwally Chat client.
    - SignalR  : presence, text, files/images/voice notes, typing, call signalling
    - WebRTC   : peer-to-peer audio/video media (never passes through the server)
@@ -52,7 +53,7 @@ const I18N = {
 };
 
 let lang = localStorage.getItem("metwally-lang") || "ar";
-const t = () => I18N[lang];
+const tr = () => I18N[lang];
 
 let connection = null;
 let me = null;                 // { id, name, status }
@@ -67,8 +68,8 @@ let typingTimer = null, typingSent = false;
 function applyLanguage() {
   document.documentElement.lang = lang;
   document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
-  document.querySelectorAll("[data-i18n]").forEach((el) => { el.textContent = t()[el.dataset.i18n]; });
-  document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => { el.placeholder = t()[el.dataset.i18nPlaceholder]; });
+  document.querySelectorAll("[data-i18n]").forEach((el) => { el.textContent = tr()[el.dataset.i18n]; });
+  document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => { el.placeholder = tr()[el.dataset.i18nPlaceholder]; });
   $("langToggle").textContent = lang === "ar" ? "EN" : "ع";
   $("langToggleLogin").textContent = lang === "ar" ? "English" : "العربية";
   localStorage.setItem("metwally-lang", lang);
@@ -122,7 +123,7 @@ async function startConnection(transport, timeoutMs) {
 
 async function join() {
   myName = $("nameInput").value.trim();
-  if (myName.length < 2) { $("loginError").textContent = t().nameTooShort; return; }
+  if (myName.length < 2) { $("loginError").textContent = tr().nameTooShort; return; }
   $("loginError").textContent = "";
   $("joinBtn").disabled = true;
   try {
@@ -148,12 +149,12 @@ async function join() {
     $("appScreen").classList.remove("hidden");
     $("myName").textContent = me.name;
     $("myAvatar").textContent = initials(me.name);
-    setConnState("online", t().connected);
+    setConnState("online", tr().connected);
     renderUsers(); renderChatHead(); renderMessages();
     $("messageInput").focus();
   } catch (err) {
     console.error(err);
-    $("loginError").textContent = t().joinFailed;
+    $("loginError").textContent = tr().joinFailed;
   } finally {
     $("joinBtn").disabled = false;
   }
@@ -166,9 +167,9 @@ function setConnState(dotClass, text) {
 
 function wireHubEvents() {
   connection.on("UsersUpdated", (list) => { users = list; renderUsers(); renderChatHead(); });
-  connection.on("UserJoined", (u) => addSystemMessage(t().joined(u.name)));
+  connection.on("UserJoined", (u) => addSystemMessage(tr().joined(u.name)));
   connection.on("UserLeft", (u) => {
-    addSystemMessage(t().left(u.name));
+    addSystemMessage(tr().left(u.name));
     if (selectedId === u.id) selectConversation(GENERAL);
     if (call.peerId === u.id) endCall(false);
   });
@@ -183,7 +184,7 @@ function wireHubEvents() {
   });
   connection.on("Typing", (senderId, senderName, recipientId, isTyping) => {
     const relevant = recipientId === GENERAL ? selectedId === GENERAL : selectedId === senderId;
-    $("typingText").textContent = relevant && isTyping ? t().typing(senderName) : "";
+    $("typingText").textContent = relevant && isTyping ? tr().typing(senderName) : "";
     if (isTyping) {
       clearTimeout(wireHubEvents._typingClear);
       wireHubEvents._typingClear = setTimeout(() => { $("typingText").textContent = ""; }, 3000);
@@ -194,7 +195,7 @@ function wireHubEvents() {
   connection.on("IncomingCall", onIncomingCall);
   connection.on("CallAnswered", async (_fromId, answerSdp) => {
     if (call.pc) await call.pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
-    $("callStatus").textContent = t().inCall;
+    $("callStatus").textContent = tr().inCall;
   });
   connection.on("IceCandidate", async (_fromId, candidateJson) => {
     const candidate = JSON.parse(candidateJson);
@@ -204,16 +205,16 @@ function wireHubEvents() {
       call.pendingIce.push(candidate);
     }
   });
-  connection.on("CallRejected", () => { toast(t().callRejected); endCall(false); });
-  connection.on("CallEnded", () => { toast(t().callEnded); endCall(false); });
+  connection.on("CallRejected", () => { toast(tr().callRejected); endCall(false); });
+  connection.on("CallEnded", () => { toast(tr().callEnded); endCall(false); });
 
-  connection.onreconnecting(() => setConnState("away", t().reconnecting));
+  connection.onreconnecting(() => setConnState("away", tr().reconnecting));
   connection.onreconnected(async () => {
     // A reconnect is a brand-new temporary identity on the server.
     me = await connection.invoke("Register", myName);
-    setConnState("online", t().connected);
+    setConnState("online", tr().connected);
   });
-  connection.onclose(() => setConnState("offline", t().disconnected));
+  connection.onclose(() => setConnState("offline", tr().disconnected));
 }
 
 // ---- Presence / sidebar -------------------------------------------------
@@ -226,8 +227,8 @@ function renderUsers() {
   const general = document.createElement("li");
   general.className = "user-item" + (selectedId === GENERAL ? " active" : "");
   general.innerHTML = `<span class="avatar">👥</span>
-    <span class="grow"><strong></strong><small>${t().everyone}</small></span>`;
-  general.querySelector("strong").textContent = t().generalRoom;
+    <span class="grow"><strong></strong><small>${tr().everyone}</small></span>`;
+  general.querySelector("strong").textContent = tr().generalRoom;
   appendBadge(general, GENERAL);
   general.addEventListener("click", () => selectConversation(GENERAL));
   list.appendChild(general);
@@ -238,7 +239,7 @@ function renderUsers() {
     li.className = "user-item" + (selectedId === u.id ? " active" : "");
     li.innerHTML = `<span class="avatar"></span>
       <span class="grow"><strong></strong>
-      <small><span class="dot ${u.status}"></span>${t()[u.status] || u.status}</small></span>`;
+      <small><span class="dot ${u.status}"></span>${tr()[u.status] || u.status}</small></span>`;
     li.querySelector(".avatar").textContent = initials(u.name);
     li.querySelector("strong").textContent = u.name;
     appendBadge(li, u.id);
@@ -265,7 +266,7 @@ function renderChatHead() {
   if (!me) return;
   const isGeneral = selectedId === GENERAL;
   const peer = isGeneral ? null : userById(selectedId);
-  $("chatTitle").textContent = isGeneral ? t().generalRoom : (peer ? peer.name : "—");
+  $("chatTitle").textContent = isGeneral ? tr().generalRoom : (peer ? peer.name : "—");
   $("chatAvatar").textContent = isGeneral ? "👥" : initials(peer ? peer.name : "?");
   $("audioCallBtn").disabled = isGeneral;
   $("videoCallBtn").disabled = isGeneral;
@@ -293,7 +294,7 @@ function renderMessages() {
   box.innerHTML = "";
   if (visible.length === 0) {
     const empty = document.createElement("p");
-    empty.className = "empty"; empty.textContent = t().noMessages;
+    empty.className = "empty"; empty.textContent = tr().noMessages;
     box.appendChild(empty); return;
   }
   for (const msg of visible) box.appendChild(messageElement(msg));
@@ -310,7 +311,7 @@ function messageElement(msg) {
 
   const sender = document.createElement("span");
   sender.className = "sender";
-  sender.textContent = msg.senderId === me.id ? t().you : msg.senderName;
+  sender.textContent = msg.senderId === me.id ? tr().you : msg.senderName;
   el.appendChild(sender);
 
   if (msg.kind === "text") {
@@ -327,7 +328,7 @@ function messageElement(msg) {
   } else {
     const link = document.createElement("a");
     link.className = "file"; link.href = msg.fileUrl; link.download = msg.fileName || "file";
-    link.textContent = `📄 ${msg.fileName} (${formatSize(msg.size)}) — ${t().download}`;
+    link.textContent = `📄 ${msg.fileName} (${formatSize(msg.size)}) — ${tr().download}`;
     el.appendChild(link);
   }
 
@@ -346,7 +347,7 @@ async function sendText() {
     await connection.invoke("SendText", selectedId, text);
     input.value = ""; input.style.height = "auto";
     sendTyping(false);
-  } catch (err) { console.error(err); toast(t().sendFailed); }
+  } catch (err) { console.error(err); toast(tr().sendFailed); }
 }
 $("sendBtn").addEventListener("click", sendText);
 $("messageInput").addEventListener("keydown", (e) => {
@@ -373,13 +374,13 @@ $("fileInput").addEventListener("change", async (e) => {
   if (file) await sendFile(file, file.type.startsWith("image/") ? "image" : "file");
 });
 async function sendFile(blob, kind, forcedName) {
-  if (blob.size > MAX_FILE_BYTES) { toast(t().fileTooLarge); return; }
+  if (blob.size > MAX_FILE_BYTES) { toast(tr().fileTooLarge); return; }
   try {
     const base64 = await blobToBase64(blob);
     await connection.invoke("SendFile", selectedId,
       forcedName || blob.name || "file",
       blob.type || "application/octet-stream", base64, kind);
-  } catch (err) { console.error(err); toast(t().sendFailed); }
+  } catch (err) { console.error(err); toast(tr().sendFailed); }
 }
 
 // ---- Voice notes --------------------------------------------------------
@@ -399,7 +400,7 @@ $("recordBtn").addEventListener("click", async () => {
       $("recordTime").textContent =
         String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
     }, 250);
-  } catch (err) { console.error(err); toast(t().micDenied); }
+  } catch (err) { console.error(err); toast(tr().micDenied); }
 });
 function stopRecording(send) {
   clearInterval(recordTimer);
@@ -490,20 +491,20 @@ function showCallScreen(name, kind, status) {
 }
 
 async function startCall(kind) {
-  if (selectedId === GENERAL) { toast(t().pickUserFirst); return; }
+  if (selectedId === GENERAL) { toast(tr().pickUserFirst); return; }
   const peer = userById(selectedId);
-  if (!peer) { toast(t().peerOffline); return; }
+  if (!peer) { toast(tr().peerOffline); return; }
   call.peerId = peer.id; call.peerName = peer.name; call.kind = kind;
   try {
     await getLocalMedia(kind);
-    showCallScreen(peer.name, kind, t().calling(peer.name));
+    showCallScreen(peer.name, kind, tr().calling(peer.name));
     await createPeerConnection(peer.id);
     const offer = await call.pc.createOffer();
     await call.pc.setLocalDescription(offer);
     await connection.invoke("StartCall", peer.id, kind, offer.sdp);
   } catch (err) {
     console.error(err);
-    toast(err?.message?.includes("no longer online") ? t().peerOffline : t().micDenied);
+    toast(err?.message?.includes("no longer online") ? tr().peerOffline : tr().micDenied);
     endCall(false);
   }
 }
@@ -516,7 +517,7 @@ function onIncomingCall(fromId, fromName, kind, offerSdp) {
   call.incoming = { fromId, fromName, kind, offerSdp };
   $("callerAvatar").textContent = initials(fromName);
   $("callerName").textContent = fromName;
-  $("incomingKind").textContent = kind === "video" ? t().incomingVideo : t().incomingAudio;
+  $("incomingKind").textContent = kind === "video" ? tr().incomingVideo : tr().incomingAudio;
   $("incomingModal").classList.remove("hidden");
 }
 
@@ -528,7 +529,7 @@ async function acceptCall() {
   call.incoming = null;
   try {
     await getLocalMedia(incoming.kind);
-    showCallScreen(incoming.fromName, incoming.kind, t().inCall);
+    showCallScreen(incoming.fromName, incoming.kind, tr().inCall);
     await createPeerConnection(incoming.fromId);
     await call.pc.setRemoteDescription({ type: "offer", sdp: incoming.offerSdp });
     await flushPendingIce();
@@ -536,7 +537,7 @@ async function acceptCall() {
     await call.pc.setLocalDescription(answer);
     await connection.invoke("AnswerCall", incoming.fromId, answer.sdp);
   } catch (err) {
-    console.error(err); toast(t().micDenied);
+    console.error(err); toast(tr().micDenied);
     await connection.invoke("RejectCall", incoming.fromId, "media-error").catch(() => {});
     endCall(false);
   }
@@ -578,3 +579,4 @@ applyLanguage();
 $("nameInput").value = sessionStorage.getItem("metwally-name") || "";
 $("nameInput").addEventListener("change", (e) =>
   sessionStorage.setItem("metwally-name", e.target.value.trim()));
+})();
