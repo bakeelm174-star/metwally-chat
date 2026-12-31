@@ -1,0 +1,12 @@
+.git
+.github
+.vs
+**/bin
+**/obj
+**/node_modules
+tests
+docs
+packaging
+scripts
+*.md
+*.zip
