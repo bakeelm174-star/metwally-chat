@@ -201,6 +201,25 @@ public sealed class ChatHub(InMemoryStore store) : Hub
         await Clients.Client(targetId).SendAsync("CallEnded", me.Id);
     }
 
+    // ---- Server relay fallback -------------------------------------------
+    // When WebRTC cannot find a direct/TURN path between two networks
+    // (strict mobile NAT), the client falls back to streaming small audio
+    // chunks and video frames through this hub. Nothing is stored.
+
+    public async Task RelayAudio(string targetId, string base64Pcm)
+    {
+        var me = RequireUser();
+        if (base64Pcm is { Length: > 0 and <= 65536 } && store.TryGetUser(targetId, out _))
+            await Clients.Client(targetId).SendAsync("RelayAudio", me.Id, base64Pcm);
+    }
+
+    public async Task RelayFrame(string targetId, string base64Jpeg)
+    {
+        var me = RequireUser();
+        if (base64Jpeg is { Length: > 0 and <= 262144 } && store.TryGetUser(targetId, out _))
+            await Clients.Client(targetId).SendAsync("RelayFrame", me.Id, base64Jpeg);
+    }
+
     // ---- Helpers --------------------------------------------------------
 
     private UserPresence RequireUser() =>
