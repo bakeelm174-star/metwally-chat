@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Metwally Chat</title>
+  <meta name="description" content="Metwally Chat — instant messaging, voice notes and audio/video calls. No account, no database." />
+  <meta name="theme-color" content="#0b5fff" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png" />
+  <link rel="stylesheet" href="css/app.css" />
+</head>
+<body>
+
+  <!-- Temporary login -->
+  <section id="loginScreen" class="login-screen">
+    <div class="login-card">
+      <img src="icons/icon-192.png" alt="" class="logo" />
+      <h1>Metwally Chat</h1>
+      <p data-i18n="tagline">تواصل فوري بلا حساب وبلا قاعدة بيانات</p>
+      <label for="nameInput" data-i18n="yourName">اسمك المؤقت</label>
+      <input id="nameInput" type="text" maxlength="30" autocomplete="off"
+             data-i18n-placeholder="namePlaceholder" placeholder="مثال: أحمد" />
+      <button id="joinBtn" class="primary" data-i18n="join">دخول</button>
+      <p id="loginError" class="error" role="alert"></p>
+      <button id="langToggleLogin" class="ghost" type="button">English</button>
+    </div>
+  </section>
+
+  <!-- Main app -->
+  <section id="appScreen" class="app-screen hidden">
+    <aside id="sidebar" class="sidebar">
+      <header class="sidebar-head">
+        <div class="me">
+          <span id="myAvatar" class="avatar"></span>
+          <div>
+            <strong id="myName"></strong>
+            <small><span id="connDot" class="dot online"></span><span id="connText"></span></small>
+          </div>
+        </div>
+        <div class="head-actions">
+          <button id="installBtn" class="icon-btn hidden" title="Install app">⬇</button>
+          <button id="langToggle" class="icon-btn" title="Language">EN</button>
+        </div>
+      </header>
+
+      <label class="status-row">
+        <span data-i18n="myStatus">حالتي</span>
+        <select id="statusSelect">
+          <option value="online" data-i18n="online">متصل</option>
+          <option value="away" data-i18n="away">بالخارج</option>
+          <option value="busy" data-i18n="busy">مشغول</option>
+        </select>
+      </label>
+
+      <h2 class="users-title"><span data-i18n="onlineUsers">المتصلون الآن</span> (<span id="onlineCount">0</span>)</h2>
+      <ul id="userList" class="user-list"></ul>
+    </aside>
+    <div id="sidebarBackdrop" class="backdrop hidden"></div>
+
+    <main class="chat">
+      <header class="chat-head">
+        <button id="menuBtn" class="icon-btn only-mobile" aria-label="Menu">☰</button>
+        <span id="chatAvatar" class="avatar"></span>
+        <div class="chat-title">
+          <strong id="chatTitle"></strong>
+          <small id="typingText" class="typing"></small>
+        </div>
+        <div class="head-actions">
+          <button id="audioCallBtn" class="icon-btn" title="Audio call">📞</button>
+          <button id="videoCallBtn" class="icon-btn" title="Video call">🎥</button>
+        </div>
+      </header>
+
+      <div id="messages" class="messages"></div>
+
+      <div id="recordBar" class="record-bar hidden">
+        <span class="rec-dot"></span>
+        <span id="recordTime">00:00</span>
+        <button id="cancelRecordBtn" class="ghost" data-i18n="cancel">إلغاء</button>
+        <button id="sendRecordBtn" class="primary small" data-i18n="sendVoice">إرسال الصوت</button>
+      </div>
+
+      <footer class="composer">
+        <input id="fileInput" type="file" hidden />
+        <button id="attachBtn" class="icon-btn" title="Attach file">📎</button>
+        <button id="recordBtn" class="icon-btn" title="Voice note">🎙️</button>
+        <textarea id="messageInput" rows="1" maxlength="4000"
+                  data-i18n-placeholder="typeMessage" placeholder="اكتب رسالة..."></textarea>
+        <button id="sendBtn" class="primary send" data-i18n="send">إرسال</button>
+      </footer>
+    </main>
+  </section>
+
+  <!-- Incoming call -->
+  <div id="incomingModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <span id="callerAvatar" class="avatar big"></span>
+      <h2 id="callerName"></h2>
+      <p id="incomingKind"></p>
+      <div class="modal-actions">
+        <button id="rejectBtn" class="danger" data-i18n="reject">رفض</button>
+        <button id="acceptBtn" class="primary" data-i18n="accept">قبول</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Active call -->
+  <div id="callScreen" class="call-screen hidden">
+    <video id="remoteVideo" autoplay playsinline></video>
+    <div id="callAvatarWrap" class="call-avatar-wrap">
+      <span id="callAvatar" class="avatar huge"></span>
+      <h2 id="callName"></h2>
+    </div>
+    <video id="localVideo" autoplay playsinline muted></video>
+    <p id="callStatus" class="call-status"></p>
+    <div class="call-actions">
+      <button id="muteBtn" class="call-btn" title="Mute">🎙️</button>
+      <button id="cameraBtn" class="call-btn" title="Camera">🎥</button>
+      <button id="hangupBtn" class="call-btn hangup" title="Hang up">📞</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status"></div>
+
+  <script src="lib/signalr.min.js"></script>
+  <script src="js/app.js?v=3"></script>
+</body>
+</html>
