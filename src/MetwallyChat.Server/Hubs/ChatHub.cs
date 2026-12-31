@@ -123,6 +123,44 @@ public sealed class ChatHub(InMemoryStore store) : Hub
                 .SendAsync("Typing", me.Id, me.Name, recipientId, isTyping);
     }
 
+    /// <summary>Read receipt: tell the sender their private message was seen.</summary>
+    public async Task MarkRead(string messageId, string senderId)
+    {
+        var me = RequireUser();
+        if (store.TryGetUser(senderId, out _))
+            await Clients.Client(senderId).SendAsync("MessageRead", messageId, me.Id);
+    }
+
+    /// <summary>Edit one of my own text messages (relayed live, nothing stored).</summary>
+    public async Task EditMessage(string messageId, string recipientId, string newText)
+    {
+        var me = RequireUser();
+        newText = (newText ?? string.Empty).Trim();
+        if (newText.Length == 0 || newText.Length > MaxTextLength) return;
+        recipientId = NormalizeRecipient(recipientId);
+        if (recipientId == GeneralRoom)
+            await Clients.All.SendAsync("MessageEdited", messageId, me.Id, newText);
+        else
+        {
+            await Clients.Client(recipientId).SendAsync("MessageEdited", messageId, me.Id, newText);
+            await Clients.Caller.SendAsync("MessageEdited", messageId, me.Id, newText);
+        }
+    }
+
+    /// <summary>Delete one of my own messages for everyone in the conversation.</summary>
+    public async Task DeleteMessage(string messageId, string recipientId)
+    {
+        var me = RequireUser();
+        recipientId = NormalizeRecipient(recipientId);
+        if (recipientId == GeneralRoom)
+            await Clients.All.SendAsync("MessageDeleted", messageId, me.Id);
+        else
+        {
+            await Clients.Client(recipientId).SendAsync("MessageDeleted", messageId, me.Id);
+            await Clients.Caller.SendAsync("MessageDeleted", messageId, me.Id);
+        }
+    }
+
     // ---- WebRTC call signalling -----------------------------------------
     // The server only forwards SDP offers/answers and ICE candidates.
     // Media itself is peer-to-peer (see wwwroot/js/app.js).
