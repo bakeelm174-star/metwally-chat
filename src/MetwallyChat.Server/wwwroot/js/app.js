@@ -29,6 +29,9 @@ const I18N = {
     callRejected: "تم رفض المكالمة.", callEnded: "انتهت المكالمة.",
     peerOffline: "هذا المستخدم لم يعد متصلاً.", download: "تنزيل",
     installReady: "يمكنك تثبيت التطبيق على جهازك من زر التثبيت.",
+    searchUsers: "ابحث عن مستخدم...", copied: "تم نسخ الرسالة.",
+    replyingTo: (n) => `الرد على ${n}: `, autoJoining: (n) => `جارٍ الدخول تلقائياً باسم ${n}...`,
+    welcomeBack: (n) => `أهلاً بعودتك، ${n}!`,
   },
   en: {
     tagline: "Instant messaging — no account, no database", yourName: "Your temporary name",
@@ -49,6 +52,9 @@ const I18N = {
     callRejected: "The call was rejected.", callEnded: "Call ended.",
     peerOffline: "That user is no longer online.", download: "Download",
     installReady: "You can install the app on your device with the install button.",
+    searchUsers: "Search users...", copied: "Message copied.",
+    replyingTo: (n) => `Replying to ${n}: `, autoJoining: (n) => `Signing in automatically as ${n}...`,
+    welcomeBack: (n) => `Welcome back, ${n}!`,
   },
 };
 
@@ -63,6 +69,8 @@ let selectedId = GENERAL;      // GENERAL or a user id
 const messages = [];           // in-memory only, by design
 const unread = new Map();      // conversation id -> count
 let typingTimer = null, typingSent = false;
+let replyTo = null;            // { senderName, text }
+let userFilter = "";
 
 // ---- Language -----------------------------------------------------------
 function applyLanguage() {
@@ -85,6 +93,28 @@ function toast(text) {
   clearTimeout(toast._timer); toast._timer = setTimeout(() => el.classList.add("hidden"), 3500);
 }
 function initials(name) { return (name || "?").trim().slice(0, 1).toUpperCase(); }
+function avatarColor(name) {
+  let h = 0; for (const c of (name || "?")) h = (h * 31 + c.codePointAt(0)) % 360;
+  return `linear-gradient(135deg, hsl(${h} 75% 48%), hsl(${(h + 60) % 360} 75% 42%))`;
+}
+function appendLinkified(parent, text) {
+  const parts = text.split(/(https?:\/\/[^\s]+)/g);
+  for (const part of parts) {
+    if (/^https?:\/\//.test(part)) {
+      const a = document.createElement("a");
+      a.href = part; a.textContent = part; a.target = "_blank"; a.rel = "noopener noreferrer";
+      parent.appendChild(a);
+    } else if (part) parent.appendChild(document.createTextNode(part));
+  }
+}
+function beep() {
+  try {
+    const ctx = beep._ctx || (beep._ctx = new (window.AudioContext || window.webkitAudioContext)());
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.value = 880; g.gain.value = 0.06;
+    o.connect(g); g.connect(ctx.destination); o.start(); o.stop(ctx.currentTime + 0.15);
+  } catch { /* audio not allowed yet */ }
+}
 function userById(id) { return users.find((u) => u.id === id); }
 function conversationOf(msg) {
   if (msg.recipientId === GENERAL) return GENERAL;
@@ -145,10 +175,20 @@ async function join() {
       await startConnection(signalR.HttpTransportType.LongPolling, 30000);
     }
     me = await connection.invoke("Register", myName);
+    localStorage.setItem("metwally-name", myName);
+    const savedStatus = localStorage.getItem("metwally-status");
+    if (savedStatus && savedStatus !== "online") {
+      $("statusSelect").value = savedStatus;
+      await connection.invoke("SetStatus", savedStatus).catch(() => {});
+    }
+    if ("Notification" in window && Notification.permission === "default") {
+      Notification.requestPermission().catch(() => {});
+    }
     $("loginScreen").classList.add("hidden");
     $("appScreen").classList.remove("hidden");
     $("myName").textContent = me.name;
     $("myAvatar").textContent = initials(me.name);
+    $("myAvatar").style.background = avatarColor(me.name);
     setConnState("online", tr().connected);
     renderUsers(); renderChatHead(); renderMessages();
     $("messageInput").focus();
@@ -180,6 +220,15 @@ function wireHubEvents() {
       unread.set(conv, (unread.get(conv) || 0) + 1);
       renderUsers();
     }
+    if (msg.senderId !== me.id && (conv !== selectedId || document.hidden)) {
+      beep();
+      if (document.hidden && "Notification" in window && Notification.permission === "granted") {
+        new Notification(`Metwally Chat — ${msg.senderName}`, {
+          body: msg.kind === "text" ? msg.text : msg.kind, icon: "icons/icon-192.png",
+        });
+      }
+    }
+    updateTitle();
     renderMessages();
   });
   connection.on("Typing", (senderId, senderName, recipientId, isTyping) => {
@@ -212,6 +261,15 @@ function wireHubEvents() {
   connection.onreconnected(async () => {
     // A reconnect is a brand-new temporary identity on the server.
     me = await connection.invoke("Register", myName);
+    localStorage.setItem("metwally-name", myName);
+    const savedStatus = localStorage.getItem("metwally-status");
+    if (savedStatus && savedStatus !== "online") {
+      $("statusSelect").value = savedStatus;
+      await connection.invoke("SetStatus", savedStatus).catch(() => {});
+    }
+    if ("Notification" in window && Notification.permission === "default") {
+      Notification.requestPermission().catch(() => {});
+    }
     setConnState("online", tr().connected);
   });
   connection.onclose(() => setConnState("offline", tr().disconnected));
@@ -235,13 +293,22 @@ function renderUsers() {
 
   for (const u of users) {
     if (u.id === me.id) continue;
+    if (userFilter && !u.name.toLowerCase().includes(userFilter)) continue;
     const li = document.createElement("li");
     li.className = "user-item" + (selectedId === u.id ? " active" : "");
     li.innerHTML = `<span class="avatar"></span>
       <span class="grow"><strong></strong>
       <small><span class="dot ${u.status}"></span>${tr()[u.status] || u.status}</small></span>`;
     li.querySelector(".avatar").textContent = initials(u.name);
+    li.querySelector(".avatar").style.background = avatarColor(u.name);
     li.querySelector("strong").textContent = u.name;
+    const last = [...messages].reverse().find((m) => m.kind !== "system" && conversationOf(m) === u.id);
+    if (last) {
+      const prev = document.createElement("span");
+      prev.className = "preview";
+      prev.textContent = last.kind === "text" ? last.text : `📎 ${last.kind}`;
+      li.querySelector(".grow").appendChild(prev);
+    }
     appendBadge(li, u.id);
     li.addEventListener("click", () => selectConversation(u.id));
     list.appendChild(li);
@@ -255,9 +322,14 @@ function appendBadge(li, convId) {
     li.appendChild(badge);
   }
 }
+function updateTitle() {
+  const total = [...unread.values()].reduce((a, b) => a + b, 0);
+  document.title = total > 0 ? `(${total}) Metwally Chat` : "Metwally Chat";
+}
 function selectConversation(id) {
   selectedId = id;
-  unread.delete(id);
+  unread.delete(id); updateTitle();
+  $("messageInput").value = localStorage.getItem("metwally-draft-" + id) || "";
   $("typingText").textContent = "";
   closeSidebar();
   renderUsers(); renderChatHead(); renderMessages();
@@ -268,10 +340,12 @@ function renderChatHead() {
   const peer = isGeneral ? null : userById(selectedId);
   $("chatTitle").textContent = isGeneral ? tr().generalRoom : (peer ? peer.name : "—");
   $("chatAvatar").textContent = isGeneral ? "👥" : initials(peer ? peer.name : "?");
+  $("chatAvatar").style.background = isGeneral ? "" : avatarColor(peer ? peer.name : "?");
   $("audioCallBtn").disabled = isGeneral;
   $("videoCallBtn").disabled = isGeneral;
 }
 $("statusSelect").addEventListener("change", async (e) => {
+  localStorage.setItem("metwally-status", e.target.value);
   try { await connection.invoke("SetStatus", e.target.value); } catch (err) { console.error(err); }
 });
 
@@ -315,7 +389,30 @@ function messageElement(msg) {
   el.appendChild(sender);
 
   if (msg.kind === "text") {
-    el.appendChild(document.createTextNode(msg.text));
+    const lines = msg.text.split("\n");
+    if (lines[0].startsWith("> ")) {
+      const q = document.createElement("span");
+      q.className = "quote"; q.textContent = lines[0].slice(2);
+      el.appendChild(q);
+      appendLinkified(el, lines.slice(1).join("\n"));
+    } else appendLinkified(el, msg.text);
+    const actions = document.createElement("span");
+    actions.className = "actions";
+    const replyBtn = document.createElement("button");
+    replyBtn.textContent = "↩️"; replyBtn.title = "Reply";
+    replyBtn.addEventListener("click", () => {
+      replyTo = { senderName: msg.senderName, text: msg.text.split("\n").pop().slice(0, 80) };
+      $("replyText").textContent = tr().replyingTo(msg.senderName) + replyTo.text;
+      $("replyBar").classList.remove("hidden");
+      $("messageInput").focus();
+    });
+    const copyBtn = document.createElement("button");
+    copyBtn.textContent = "📋"; copyBtn.title = "Copy";
+    copyBtn.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(msg.text); toast(tr().copied); } catch { /* ignore */ }
+    });
+    actions.append(replyBtn, copyBtn);
+    el.appendChild(actions);
   } else if (msg.kind === "image") {
     const img = document.createElement("img");
     img.src = msg.fileUrl; img.alt = msg.fileName || "image"; img.loading = "lazy";
@@ -341,11 +438,14 @@ function messageElement(msg) {
 
 async function sendText() {
   const input = $("messageInput");
-  const text = input.value.trim();
-  if (!text) return;
+  const raw = input.value.trim();
+  if (!raw) return;
+  const text = replyTo ? `> ${replyTo.senderName}: ${replyTo.text}\n${raw}` : raw;
   try {
     await connection.invoke("SendText", selectedId, text);
     input.value = ""; input.style.height = "auto";
+    localStorage.removeItem("metwally-draft-" + selectedId);
+    replyTo = null; $("replyBar").classList.add("hidden");
     sendTyping(false);
   } catch (err) { console.error(err); toast(tr().sendFailed); }
 }
@@ -354,6 +454,7 @@ $("messageInput").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendText(); }
 });
 $("messageInput").addEventListener("input", (e) => {
+  localStorage.setItem("metwally-draft-" + selectedId, e.target.value);
   e.target.style.height = "auto";
   e.target.style.height = Math.min(e.target.scrollHeight, 120) + "px";
   sendTyping(true);
@@ -426,7 +527,7 @@ const call = {
   pendingIce: [], incoming: null, // { fromId, fromName, kind, offerSdp }
 };
 let iceServers = [{ urls: "stun:stun.l.google.com:19302" }];
-fetch("/api/config").then((r) => r.json())
+(window.fetch ? fetch("/api/config") : Promise.reject(new Error("no fetch"))).then((r) => r.json())
   .then((cfg) => { if (cfg.iceServers) iceServers = cfg.iceServers; })
   .catch(() => {});
 
@@ -468,7 +569,14 @@ async function createPeerConnection(peerId) {
     if (call.kind === "video") $("callAvatarWrap").classList.add("hidden");
   };
   call.pc.onconnectionstatechange = () => {
-    if (call.pc.connectionState === "connected") $("callStatus").textContent = tr().inCall;
+    if (call.pc.connectionState === "connected") {
+      call.connectedAt = Date.now();
+      clearInterval(call.timer);
+      call.timer = setInterval(() => {
+        const s = Math.floor((Date.now() - call.connectedAt) / 1000);
+        $("callStatus").textContent = `${tr().inCall} · ${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+      }, 500);
+    }
     if (["failed", "disconnected", "closed"].includes(call.pc.connectionState) && call.peerId) {
       // Give ICE a moment to recover on "disconnected" before giving up.
       if (call.pc.connectionState !== "disconnected") endCall(false);
@@ -552,6 +660,7 @@ async function acceptCall() {
 }
 
 function endCall(notifyPeer) {
+  clearInterval(call.timer);
   if (notifyPeer && call.peerId && connection) {
     connection.invoke("EndCall", call.peerId).catch(() => {});
   }
@@ -583,8 +692,74 @@ if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("service-worker.js").catch((e) => console.warn(e));
 }
 
+// ---- Theme / search / emoji / session -----------------------------------
+function applyTheme() {
+  const dark = localStorage.getItem("metwally-theme") === "dark";
+  document.body.classList.toggle("dark", dark);
+  $("themeToggle").textContent = dark ? "☀️" : "🌙";
+}
+$("themeToggle").addEventListener("click", () => {
+  const dark = !document.body.classList.contains("dark");
+  localStorage.setItem("metwally-theme", dark ? "dark" : "light");
+  applyTheme();
+});
+applyTheme();
+
+$("userSearch").addEventListener("input", (e) => {
+  userFilter = e.target.value.trim().toLowerCase();
+  renderUsers();
+});
+
+const EMOJIS = ["😀","😂","😍","😎","🤔","😢","😡","👍","👎","👏","🙏","❤️","🔥","🎉","✅","❌","⭐","💯","🚀","☕","🌹","😴","🤝","👋"];
+for (const emoji of EMOJIS) {
+  const b = document.createElement("button");
+  b.type = "button"; b.textContent = emoji;
+  b.addEventListener("click", () => {
+    const input = $("messageInput");
+    input.value += emoji; input.focus();
+    input.dispatchEvent(new Event("input"));
+  });
+  $("emojiBar").appendChild(b);
+}
+$("emojiBtn").addEventListener("click", () => $("emojiBar").classList.toggle("hidden"));
+$("cancelReplyBtn").addEventListener("click", () => {
+  replyTo = null; $("replyBar").classList.add("hidden");
+});
+
+// Paste an image or drop files anywhere on the chat to send them.
+document.addEventListener("paste", async (e) => {
+  if (!me) return;
+  const file = [...(e.clipboardData?.files || [])][0];
+  if (file) { e.preventDefault(); await sendFile(file, file.type.startsWith("image/") ? "image" : "file"); }
+});
+document.addEventListener("dragover", (e) => e.preventDefault());
+document.addEventListener("drop", async (e) => {
+  e.preventDefault();
+  if (!me) return;
+  const file = [...(e.dataTransfer?.files || [])][0];
+  if (file) await sendFile(file, file.type.startsWith("image/") ? "image" : "file");
+});
+
+// Log out = forget the saved name and return to the login screen.
+$("logoutBtn").addEventListener("click", async () => {
+  localStorage.removeItem("metwally-name");
+  endCall(false);
+  try { await connection?.stop(); } catch { /* already closed */ }
+  me = null; users = []; messages.length = 0; unread.clear(); updateTitle();
+  $("appScreen").classList.add("hidden");
+  $("loginScreen").classList.remove("hidden");
+  $("nameInput").value = ""; $("nameInput").focus();
+});
+
 applyLanguage();
-$("nameInput").value = sessionStorage.getItem("metwally-name") || "";
-$("nameInput").addEventListener("change", (e) =>
-  sessionStorage.setItem("metwally-name", e.target.value.trim()));
+const savedName = localStorage.getItem("metwally-name") || sessionStorage.getItem("metwally-name") || "";
+$("nameInput").value = savedName;
+if (savedName.trim().length >= 2) {
+  // Saved session: sign back in automatically with the same name.
+  $("loginError").textContent = tr().autoJoining(savedName.trim());
+  join().then(() => {
+    if (me) toast(tr().welcomeBack(me.name));
+    else $("loginError").textContent = tr().joinFailed;
+  });
+}
 })();
