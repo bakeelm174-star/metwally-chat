@@ -620,6 +620,11 @@ let iceServers = [{ urls: "stun:stun.l.google.com:19302" }];
 $("audioCallBtn").addEventListener("click", () => startCall("audio"));
 $("videoCallBtn").addEventListener("click", () => startCall("video"));
 $("hangupBtn").addEventListener("click", () => endCall(true));
+$("unmuteBtn").addEventListener("click", async () => {
+  $("remoteVideo").muted = false; $("remoteAudio").muted = false;
+  try { await $("remoteVideo").play(); await $("remoteAudio").play(); } catch { /* keep button */ }
+  if (!$("remoteAudio").paused) $("unmuteBtn").classList.add("hidden");
+});
 $("acceptBtn").addEventListener("click", acceptCall);
 $("rejectBtn").addEventListener("click", async () => {
   stopRing();
@@ -661,18 +666,42 @@ async function createPeerConnection(peerId) {
   };
   call.pc.ontrack = (e) => {
     const remote = $("remoteVideo");
+    const audio = $("remoteAudio");
     if (e.streams && e.streams[0]) {
       remote.srcObject = e.streams[0];
+      audio.srcObject = e.streams[0];
     } else {
       if (!remote.srcObject) remote.srcObject = new MediaStream();
       remote.srcObject.addTrack(e.track);
+      audio.srcObject = remote.srcObject;
     }
-    remote.play().catch(() => {});
+    remote.muted = false; remote.volume = 1;
+    audio.muted = false; audio.volume = 1;
+    const tryPlay = () => Promise.allSettled([remote.play(), audio.play()])
+      .then((results) => {
+        const blocked = results.some((r) => r.status === "rejected");
+        $("unmuteBtn").classList.toggle("hidden", !blocked);
+      });
+    tryPlay();
+    e.track.onunmute = tryPlay;
     if (call.kind === "video") $("callAvatarWrap").classList.add("hidden");
   };
   call.pc.onconnectionstatechange = () => {
     if (call.pc.connectionState === "connected") {
       call.connectedAt = Date.now();
+      $("remoteVideo").play().catch(() => $("unmuteBtn").classList.remove("hidden"));
+      $("remoteAudio").play().catch(() => $("unmuteBtn").classList.remove("hidden"));
+      call.pc.getStats().then((stats) => {
+        let pair = null, local = null;
+        stats.forEach((r) => {
+          if (r.type === "candidate-pair" && r.state === "succeeded") pair = r;
+          if (r.type === "local-candidate") local = r;
+        });
+        const kind = local?.candidateType;
+        $("callDiag").textContent = kind === "relay"
+          ? "الاتصال عبر خادم وسيط TURN"
+          : kind ? `اتصال مباشر (${kind})` : "تم الاتصال";
+      }).catch(() => {});
       clearInterval(call.timer);
       call.timer = setInterval(() => {
         const s = Math.floor((Date.now() - call.connectedAt) / 1000);
@@ -692,6 +721,12 @@ async function createPeerConnection(peerId) {
       // Give ICE a moment to recover on "disconnected" before giving up.
       if (call.pc.connectionState !== "disconnected") endCall(false);
     }
+  };
+  call.pc.oniceconnectionstatechange = () => {
+    const st = call.pc.iceConnectionState;
+    if (st === "checking") $("callDiag").textContent = "جارٍ البحث عن مسار للصوت والصورة...";
+    if (st === "failed") $("callDiag").textContent = "تعذّر إيجاد مسار — جرّب نفس شبكة الواي فاي أو فعّل TURN خاصاً";
+    if (st === "connected" || st === "completed") $("callDiag").textContent = "مسار الصوت والصورة جاهز ✓";
   };
   for (const track of call.localStream.getTracks()) call.pc.addTrack(track, call.localStream);
 }
@@ -788,7 +823,8 @@ function endCall(notifyPeer) {
     call.localStream = null;
   }
   call.peerId = null; call.pendingIce = [];
-  $("remoteVideo").srcObject = null; $("localVideo").srcObject = null;
+  $("remoteVideo").srcObject = null; $("remoteAudio").srcObject = null; $("localVideo").srcObject = null;
+  $("unmuteBtn").classList.add("hidden"); $("callDiag").textContent = "";
   $("callScreen").classList.add("hidden");
 }
 
