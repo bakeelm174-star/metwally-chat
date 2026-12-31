@@ -771,7 +771,7 @@ $("logoutBtn").addEventListener("click", async () => {
 });
 
 // ---- Welcome splash, voice greeting & About -----------------------------
-const welcomeAudio = new Audio("audio/welcome.mp3");
+const welcomeAudio = new Audio("audio/welcome.mp3?v=2");
 welcomeAudio.preload = "auto";
 function playWelcome() {
   if (localStorage.getItem("metwally-welcome-sound") === "off") return;
