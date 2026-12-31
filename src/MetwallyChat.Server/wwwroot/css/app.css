@@ -303,3 +303,8 @@ body.dark .record-bar { background: #3a1620; }
   background:var(--bg); border:1px solid var(--border); border-radius:14px; padding:.7rem; font-size:.88rem; }
 .flow b { color:var(--blue); }
 #recordBtn.recording { background:var(--danger); color:#fff; transform:scale(1.18); }
+
+.call-diag { position:absolute; top:56px; width:100%; text-align:center; margin:0;
+  color:rgba(255,255,255,.75); font-size:.85rem; }
+#unmuteBtn { bottom:120px; inset-inline-end:50%; transform:translateX(50%); }
+[dir="ltr"] #unmuteBtn { transform:translateX(50%); }
