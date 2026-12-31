@@ -289,3 +289,17 @@ body.dark .record-bar { background: #3a1620; }
 .about-people small { color: var(--muted); }
 .about-tech { color: var(--muted); }
 .welcome-toggle { color: var(--muted); font-size: .9rem; display: flex; gap: .45rem; align-items: center; }
+
+/* v11: professional package */
+.pin-bar { display:flex; align-items:center; gap:.6rem; padding:.45rem 1rem;
+  background:var(--mine); border-bottom:1px solid var(--border); font-size:.9rem; }
+.pin-bar #pinText { flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.msg .ticks { color:var(--muted); font-size:.78rem; margin-inline-start:.35rem; }
+.msg .ticks.read { color:#1e9e62; font-weight:700; }
+.msg.sticker { background:transparent !important; box-shadow:none; font-size:3.4rem; padding:.1rem .4rem; }
+.msg.sticker .sender, .msg.sticker time { font-size:.72rem; }
+.msg.deleted { opacity:.65; font-style:italic; }
+.flow { display:flex; flex-wrap:wrap; gap:.45rem; align-items:center; justify-content:center;
+  background:var(--bg); border:1px solid var(--border); border-radius:14px; padding:.7rem; font-size:.88rem; }
+.flow b { color:var(--blue); }
+#recordBtn.recording { background:var(--danger); color:#fff; transform:scale(1.18); }
