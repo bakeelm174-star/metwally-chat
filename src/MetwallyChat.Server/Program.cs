@@ -74,6 +74,24 @@ app.MapGet("/api/config", (IConfiguration config) =>
             credential = config["TURN_CREDENTIAL"] ?? string.Empty
         });
     }
+    else
+    {
+        // Free public TURN relay (Open Relay Project) as a fallback so calls
+        // can connect through strict mobile NATs where STUN alone fails.
+        // Override with TURN_URL / TURN_USERNAME / TURN_CREDENTIAL in production.
+        iceServers.Add(new
+        {
+            urls = new[]
+            {
+                "turn:openrelay.metered.ca:80",
+                "turn:openrelay.metered.ca:443",
+                "turn:openrelay.metered.ca:443?transport=tcp",
+                "turns:openrelay.metered.ca:443?transport=tcp"
+            },
+            username = "openrelayproject",
+            credential = "openrelayproject"
+        });
+    }
 
     return Results.Ok(new { iceServers, maxFileBytes = InMemoryStore.MaxFileBytes });
 });
