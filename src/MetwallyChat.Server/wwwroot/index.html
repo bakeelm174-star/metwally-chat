@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="icons/icon-192.png" />
   <link rel="apple-touch-icon" href="icons/icon-192.png" />
-  <link rel="stylesheet" href="css/app.css?v=7" />
+  <link rel="stylesheet" href="css/app.css?v=8" />
 </head>
 <body>
 
@@ -44,6 +44,7 @@
           <button id="installBtn" class="icon-btn hidden" title="Install app">⬇</button>
           <button id="themeToggle" class="icon-btn" title="Dark mode">🌙</button>
           <button id="langToggle" class="icon-btn" title="Language">EN</button>
+          <button id="aboutBtn" class="icon-btn" title="About">ℹ️</button>
           <button id="logoutBtn" class="icon-btn" title="Change name / log out">🚪</button>
         </div>
       </header>
@@ -58,6 +59,7 @@
       </label>
 
       <div class="search-row"><input id="userSearch" type="search" data-i18n-placeholder="searchUsers" placeholder="ابحث عن مستخدم..." /></div>
+      <p class="credits">مشروع الطالبين<br /><strong>متولي Ai</strong> و <strong>بكيل الهمداني</strong><br />مادة هندسة الشبكات</p>
       <h2 class="users-title"><span data-i18n="onlineUsers">المتصلون الآن</span> (<span id="onlineCount">0</span>)</h2>
       <ul id="userList" class="user-list"></ul>
     </aside>
@@ -132,9 +134,42 @@
     </div>
   </div>
 
+  <!-- Welcome splash -->
+  <div id="splash" class="splash hidden">
+    <div id="confetti"></div>
+    <img src="icons/icon-192.png" alt="" class="splash-logo" />
+    <h1>يمن تشات</h1>
+    <p>🇾🇪 من اليمن... إلى العالم، تواصل بلا حدود</p>
+    <small>متولي Ai &nbsp;•&nbsp; بكيل الهمداني</small>
+  </div>
+  <button id="welcomePlayBtn" class="welcome-play hidden" title="تشغيل الترحيب">🔊 الترحيب</button>
+
+  <!-- About -->
+  <div id="aboutModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card about-card">
+      <img src="icons/icon-192.png" alt="" class="logo" />
+      <h2>يمن تشات | Yemen Chat</h2>
+      <p class="slogan">🇾🇪 من اليمن... إلى العالم، تواصل بلا حدود</p>
+      <p>تطبيق تواصل فوري: رسائل نصية وصور وملفات ورسائل صوتية ومكالمات صوت وفيديو،
+         بلا حساب وبلا قاعدة بيانات — كل شيء في الذاكرة المؤقتة فقط.</p>
+      <div class="about-people">
+        <div><span class="avatar">م</span><strong>متولي Ai</strong><small>طالب هندسة شبكات</small></div>
+        <div><span class="avatar">ب</span><strong>بكيل الهمداني</strong><small>طالب هندسة شبكات</small></div>
+      </div>
+      <p class="about-tech">مشروع مادة <strong>هندسة الشبكات</strong><br />
+         C# · ASP.NET Core · SignalR · WebRTC · PWA</p>
+      <div class="modal-actions">
+        <button id="playWelcomeBtn" class="primary" type="button">🔊 صوت الترحيب</button>
+        <button id="closeAboutBtn" class="ghost" type="button">إغلاق</button>
+      </div>
+      <label class="welcome-toggle"><input type="checkbox" id="welcomeSoundToggle" checked />
+        تشغيل صوت الترحيب عند الدخول</label>
+    </div>
+  </div>
+
   <div id="toast" class="toast hidden" role="status"></div>
 
   <script src="lib/signalr.min.js"></script>
-  <script src="js/app.js?v=7"></script>
+  <script src="js/app.js?v=8"></script>
 </body>
 </html>
