@@ -47,6 +47,7 @@ app.MapHub<ChatHub>("/hubs/chat");
 app.MapGet("/icons/icon-192.png", () => Results.File(AppIcons.Icon192, "image/png"));
 app.MapGet("/icons/icon-512.png", () => Results.File(AppIcons.Icon512, "image/png"));
 app.MapGet("/audio/welcome.mp3", () => Results.File(WelcomeAudio.Mp3, "audio/mpeg"));
+app.MapGet("/qr.png", () => Results.File(QrCode.Png, "image/png"));
 
 app.MapGet("/health", (InMemoryStore store) => Results.Ok(new
 {
