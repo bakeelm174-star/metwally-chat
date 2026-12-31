@@ -66,7 +66,15 @@ let me = null;                 // { id, name, status }
 let myName = "";
 let users = [];                // presence list from the server
 let selectedId = GENERAL;      // GENERAL or a user id
-const messages = [];           // in-memory only, by design
+const messages = (() => {
+  try { return JSON.parse(localStorage.getItem("yemen-messages") || "[]"); }
+  catch { return []; }
+})();
+function persistMessages() {
+  try {
+    localStorage.setItem("yemen-messages", JSON.stringify(messages.slice(-300)));
+  } catch { /* storage full: keep in memory only */ }
+}
 const unread = new Map();      // conversation id -> count
 let typingTimer = null, typingSent = false;
 let replyTo = null;            // { senderName, text }
@@ -132,7 +140,15 @@ function stopRing() { clearInterval(ringTimer); ringTimer = null; }
 function userById(id) { return users.find((u) => u.id === id); }
 function conversationOf(msg) {
   if (msg.recipientId === GENERAL) return GENERAL;
-  return msg.senderId === me.id ? msg.recipientId : msg.senderId;
+  if (!me) return msg.senderId;
+  if (msg.senderId === me.id || msg.senderName === me.name) {
+    const peer = users.find((u) => u.id === msg.recipientId) ||
+      users.find((u) => u.name === msg.recipientName);
+    return peer ? peer.id : msg.recipientId;
+  }
+  const sender = users.find((u) => u.id === msg.senderId) ||
+    users.find((u) => u.name === msg.senderName);
+  return sender ? sender.id : msg.senderId;
 }
 function formatSize(bytes) {
   if (bytes < 1024) return bytes + " B";
@@ -225,7 +241,15 @@ function setConnState(dotClass, text) {
 }
 
 function wireHubEvents() {
-  connection.on("UsersUpdated", (list) => { users = list; renderUsers(); renderChatHead(); });
+  connection.on("UsersUpdated", (list) => {
+    users = list;
+    const wanted = localStorage.getItem("yemen-selected");
+    if (wanted && wanted !== GENERAL && selectedId === GENERAL) {
+      const peer = users.find((u) => u.name === wanted && u.id !== me?.id);
+      if (peer) selectedId = peer.id;
+    }
+    renderUsers(); renderChatHead(); renderMessages();
+  });
   connection.on("UserJoined", (u) => addSystemMessage(tr().joined(u.name)));
   connection.on("UserLeft", (u) => {
     addSystemMessage(tr().left(u.name));
@@ -233,7 +257,13 @@ function wireHubEvents() {
     if (call.peerId === u.id) endCall(false);
   });
   connection.on("ReceiveMessage", (msg) => {
+    if (msg.recipientId !== GENERAL && !msg.recipientName) {
+      msg.recipientName = msg.senderId === me.id
+        ? (userById(msg.recipientId)?.name || "")
+        : me.name;
+    }
     messages.push(msg);
+    persistMessages();
     if (msg.recipientId !== GENERAL && msg.senderId !== me.id &&
         conversationOf(msg) === selectedId && !document.hidden) {
       connection.invoke("MarkRead", msg.id, msg.senderId).catch(() => {});
@@ -266,11 +296,11 @@ function wireHubEvents() {
   connection.on("MessageRead", (messageId) => { readIds.add(messageId); renderMessages(); });
   connection.on("MessageEdited", (messageId, senderId, newText) => {
     const m = messages.find((x) => x.id === messageId && x.senderId === senderId);
-    if (m) { m.text = newText; m.edited = true; renderMessages(); }
+    if (m) { m.text = newText; m.edited = true; persistMessages(); renderMessages(); }
   });
   connection.on("MessageDeleted", (messageId, senderId) => {
     const m = messages.find((x) => x.id === messageId && x.senderId === senderId);
-    if (m) { m.deleted = true; m.text = "🚫 تم حذف هذه الرسالة"; renderMessages(); }
+    if (m) { m.deleted = true; m.text = "🚫 تم حذف هذه الرسالة"; persistMessages(); renderMessages(); }
   });
 
   // WebRTC signalling
@@ -361,6 +391,8 @@ function updateTitle() {
 }
 function selectConversation(id) {
   selectedId = id;
+  const peer = userById(id);
+  localStorage.setItem("yemen-selected", id === GENERAL ? GENERAL : (peer?.name || ""));
   unread.delete(id); updateTitle();
   $("messageInput").value = localStorage.getItem("metwally-draft-" + id) || "";
   $("typingText").textContent = "";
@@ -404,6 +436,7 @@ $("sidebarBackdrop").addEventListener("click", closeSidebar);
 // ---- Messages -----------------------------------------------------------
 function addSystemMessage(text) {
   messages.push({ kind: "system", text, recipientId: GENERAL, senderId: "", sentAt: new Date().toISOString() });
+  persistMessages();
   renderMessages();
 }
 function renderMessages() {
@@ -989,6 +1022,16 @@ $("welcomeSoundToggle").addEventListener("change", (e) => {
 $("hidePreviewToggle").checked = localStorage.getItem("metwally-hide-preview") === "1";
 $("hidePreviewToggle").addEventListener("change", (e) =>
   localStorage.setItem("metwally-hide-preview", e.target.checked ? "1" : "0"));
+const clearBtn = document.createElement("button");
+clearBtn.className = "ghost"; clearBtn.type = "button";
+clearBtn.textContent = "🧹 مسح المحادثات المحفوظة";
+clearBtn.addEventListener("click", () => {
+  if (confirm("مسح كل المحادثات المحفوظة على هذا الجهاز؟")) {
+    messages.length = 0; persistMessages(); renderMessages(); renderUsers();
+    toast("تم مسح المحادثات المحفوظة");
+  }
+});
+document.querySelector(".about-card .modal-actions").appendChild(clearBtn);
 $("demoBtn").addEventListener("click", () => {
   window.open(location.pathname + "?demo=" + encodeURIComponent("ضيف العرض"), "_blank");
   toast("🎬 افتح النافذة الجديدة وجرّب المحادثة والمكالمة بين النافذتين");
