@@ -1,0 +1,1 @@
+{"dependencies":{"@microsoft/signalr":"^8.0.7","ws":"^8.18.0"},"name":"metwally-chat-integration-tests","private":true,"scripts":{"test":"node test.mjs"},"type":"module"}
