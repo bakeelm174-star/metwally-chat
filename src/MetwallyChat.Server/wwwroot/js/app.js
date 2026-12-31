@@ -1,6 +1,6 @@
 "use strict";
 (() => {
-/* Metwally Chat client.
+/* Yemen Chat (يمن تشات) client.
    - SignalR  : presence, text, files/images/voice notes, typing, call signalling
    - WebRTC   : peer-to-peer audio/video media (never passes through the server)
    - Nothing is stored permanently: messages live in this tab's memory only. */
@@ -11,7 +11,7 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
 const I18N = {
   ar: {
-    tagline: "تواصل فوري بلا حساب وبلا قاعدة بيانات", yourName: "اسمك المؤقت",
+    tagline: "رسائل ومكالمات فورية — بلا حساب وبلا قاعدة بيانات", yourName: "اسمك المؤقت",
     namePlaceholder: "مثال: أحمد", join: "دخول", myStatus: "حالتي",
     online: "متصل", away: "بالخارج", busy: "مشغول", onlineUsers: "المتصلون الآن",
     generalRoom: "الغرفة العامة", everyone: "الجميع", you: "أنت",
@@ -34,7 +34,7 @@ const I18N = {
     welcomeBack: (n) => `أهلاً بعودتك، ${n}!`,
   },
   en: {
-    tagline: "Instant messaging — no account, no database", yourName: "Your temporary name",
+    tagline: "Instant messages & calls — no account, no database", yourName: "Your temporary name",
     namePlaceholder: "e.g. Ahmed", join: "Join", myStatus: "My status",
     online: "Online", away: "Away", busy: "Busy", onlineUsers: "Online now",
     generalRoom: "General room", everyone: "Everyone", you: "you",
@@ -223,7 +223,7 @@ function wireHubEvents() {
     if (msg.senderId !== me.id && (conv !== selectedId || document.hidden)) {
       beep();
       if (document.hidden && "Notification" in window && Notification.permission === "granted") {
-        new Notification(`Metwally Chat — ${msg.senderName}`, {
+        new Notification(`يمن تشات — ${msg.senderName}`, {
           body: msg.kind === "text" ? msg.text : msg.kind, icon: "icons/icon-192.png",
         });
       }
@@ -324,7 +324,7 @@ function appendBadge(li, convId) {
 }
 function updateTitle() {
   const total = [...unread.values()].reduce((a, b) => a + b, 0);
-  document.title = total > 0 ? `(${total}) Metwally Chat` : "Metwally Chat";
+  document.title = total > 0 ? `(${total}) يمن تشات` : "يمن تشات | Yemen Chat";
 }
 function selectConversation(id) {
   selectedId = id;
